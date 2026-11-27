@@ -33,7 +33,10 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
   - `Store/` — Atomic JSON persistence (`settings.json`, `session.json`, `pins.json`, `history.json`) and `DefaultBrowser.cs`
   - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle)
   - `Shell/` — `Browser.cs`, `Commands.cs`, `SingleInstance.cs`, `MainWindow.xaml(.cs)`
-  - `Assets/Scripts/` — Embedded JS resources (`page_find.js`, `page_keys.js`, the shortcut bridge for keys pressed inside a page)
-- `tests/SearchWin.Tests/` — xUnit tests covering Phase 1 `[auto]` acceptance criteria
+  - `Shield/` — ad and tracker blocking (`Lists.cs`, `ShieldMatcher.cs`, `ShieldPolicy.cs`)
+  - `Curtain/` — Hide Elements (`Veil.cs`, `CurtainStore.cs`, `hidden.json`)
+  - `Assets/Scripts/` — Embedded JS and CSS injected into pages (find, shortcut bridge, Shield, Hide Elements picker, Reader, dirty/media state)
+  - `Assets/Pages/` — the `search://settings` page
+- `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1 and Phase 2 `[auto]` acceptance criteria
 - `phases/` — Phase specifications
 - `docs/` — Manual verification checklists

@@ -2,7 +2,10 @@ THIRD-PARTY NOTICES
 
 SearchWin is a Windows rebuild of Search (https://github.com/driceroland/Search),
 whose behavior, design tokens, address/engine parsing, session/pin shapes,
-fuzzy suggestion matching, and page-find heuristics are ported from the
+fuzzy suggestion matching, page-find heuristics, and (Phase 2) the ad and tracker
+block lists and cosmetic slots (Shield.swift), the YouTube ad scripts (YouTubeAds.swift), the Hide Elements
+picker and its page marks (Curtain.swift), the Reader heuristic and stylesheet (Reader.swift), and the
+sleep rules (Sleep.swift) are ported from the
 upstream project under the MIT License:
 
 --------------------------------------------------------------------------------
