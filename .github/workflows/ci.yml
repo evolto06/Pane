@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Check no color literals outside Design/
+        shell: pwsh
+        run: |
+          $hits = Get-ChildItem -Path src/SearchWin -Recurse -Include *.cs,*.xaml,*.js,*.css |
+            Where-Object { $_.FullName -notmatch '[\\/]Design[\\/]' -and $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } |
+            Select-String -Pattern '#[0-9a-fA-F]{6}|Color\.FromArgb'
+          if ($hits) {
+            $hits | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            exit 1
+          }
+      - name: Restore
+        run: dotnet restore SearchWin.sln -p:Platform=x64
+      - name: Build app
+        run: dotnet build src/SearchWin -c Debug -p:Platform=x64 --no-restore
+      - name: Test
+        # Builds the test project (and the app it references) and runs it.
+        run: dotnet test tests/SearchWin.Tests -c Debug
