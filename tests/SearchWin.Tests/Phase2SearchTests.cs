@@ -875,7 +875,7 @@ public sealed class Phase2SearchTests
         using var doc = JsonDocument.Parse(state);
         Assert.Equal("Light", doc.RootElement.GetProperty("values").GetProperty("appearance").GetString());
         var sections = doc.RootElement.GetProperty("sections").EnumerateArray().Select(s => s.GetProperty("title").GetString());
-        Assert.Equal(["General", "Tabs", "Search engine", "Shield", "Appearance"], sections);
+        Assert.Equal(["General", "Tabs", "Search engine", "Shield", "Appearance", "Extensions"], sections);
 
         browser.HandleSettingsMessage(Json("""{"type":"settings","op":"action","id":"shield.unpause","value":"gone.example"}"""));
         browser.Blocker.Pause("shop.example", true);
@@ -919,7 +919,7 @@ public sealed class Phase2SearchTests
         Assert.NotNull(InternalPageServer.TryGet(new Uri("search://settings/settings.css")));
         Assert.Null(InternalPageServer.TryGet(new Uri("search://settings/secret.txt")));
         Assert.Null(InternalPageServer.TryGet(new Uri("https://example.com/")));
-        Assert.Equal(["General", "Tabs", "Search engine", "Shield", "Appearance"], SettingsCatalog.Sections.Select(s => s.Title));
+        Assert.Equal(["General", "Tabs", "Search engine", "Shield", "Appearance", "Extensions"], SettingsCatalog.Sections.Select(s => s.Title));
     }
 
     [Fact]
