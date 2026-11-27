@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SystemBackdrop = new MicaBackdrop();
         SetTitleBar(TitleBarDragArea);
+        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
 
         _hostFactory = new WebView2TabHostFactory(() => _browser!, WebViewHostContainer, DispatcherQueue);
         _browser = new Browser(_hostFactory);
