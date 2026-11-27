@@ -1,3 +1,5 @@
+using SearchWin.Design;
+
 namespace SearchWin.Tabs;
 
 public sealed record FindPageResult(int Count, int Index);
@@ -17,6 +19,34 @@ public interface ITabHost : IDisposable
     void Print();
     Task<FindPageResult> FindAsync(string query, bool forward, bool findNext);
     Task ClearFindAsync();
+
+    // Phase 2. Default members keep simple hosts (tests) small.
+
+    /// <summary>Runs a script in the page and returns the raw JSON result, or null.</summary>
+    Task<string?> RunScriptAsync(string script) => Task.FromResult<string?>(null);
+
+    /// <summary>Re-registers the document-created scripts (Shield, Hide Elements) with current data.</summary>
+    void RefreshPageScripts() { }
+
+    /// <summary>Applies Appearance to the page's prefers-color-scheme, with no reload.</summary>
+    void ApplyColorScheme(AppearanceMode mode) { }
+
+    /// <summary>Background tabs get a Low memory target, the visible one Normal.</summary>
+    void SetBackground(bool background) { }
+
+    /// <summary>First stage of sleep: CoreWebView2.TrySuspendAsync.</summary>
+    Task SuspendAsync() => Task.CompletedTask;
+
+    void Resume() { }
+
+    /// <summary>A PNG of the page (CapturePreviewAsync), or null.</summary>
+    Task<byte[]?> CapturePreviewAsync() => Task.FromResult<byte[]?>(null);
+
+    /// <summary>The secret the page scripts sign their messages with.</summary>
+    string BridgeNonce => "";
+
+    bool CanGoBackNow => false;
+    bool CanGoForwardNow => false;
 }
 
 public interface ITabHostFactory

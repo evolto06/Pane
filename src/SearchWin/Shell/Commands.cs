@@ -78,7 +78,11 @@ public static class Commands
         new("view.fold", "Hide Sidebar or Tab Bar", "View", new KeyCombo("s"), b => b.ToggleFold()),
         new("view.sidebar", "Show Tabs in Sidebar", "View", new KeyCombo("s", Shift: true), b => b.ToggleSidebar()),
         new("view.reload", "Reload Page", "View", new KeyCombo("r"), b => b.Reload(bypassCache: false)),
-        new("view.reloadOrigin", "Reload Page From Origin", "View", new KeyCombo("r", Shift: true), b => b.Reload(bypassCache: true)),
+        new("view.reloadOrigin", "Reload Page From Origin", "View", new KeyCombo("r", Alt: true), b => b.Reload(bypassCache: true)),
+        new("view.reader", "Reading Mode", "View", new KeyCombo("r", Shift: true), b => b.ToggleReader()),
+        new("view.hide", "Hide Elements…", "View", new KeyCombo("h", Shift: true), b => b.ToggleHiding()),
+        new("view.hidden", "Hidden on This Site…", "View", new KeyCombo("u", Shift: true), b => b.ToggleHiddenPanel()),
+        new("view.shieldSite", "Turn Off Blocker for This Site", "View", null, b => b.ToggleShieldForActiveSite()),
 
         new("tabs.back", "Back", "Tabs", new KeyCombo("["), b => b.Back()),
         new("tabs.forward", "Forward", "Tabs", new KeyCombo("]"), b => b.Forward()),

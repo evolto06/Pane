@@ -15,6 +15,12 @@ public sealed class WindowBounds
     public bool IsMaximized { get; set; }
 }
 
+public sealed class ShieldSettings
+{
+    /// <summary>Hosts (without www) the blocker is off for.</summary>
+    public List<string> Paused { get; set; } = [];
+}
+
 public sealed class AppSettings
 {
     public bool Sidebar { get; set; } = true;
@@ -29,6 +35,13 @@ public sealed class AppSettings
 
     public string CustomEngine { get; set; } = "";
     public bool Shielded { get; set; } = true;
+    public ShieldSettings Shield { get; set; } = new();
+
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public Tabs.SleepPace TabSleep { get; set; } = Tabs.SleepPace.Normal;
+
+    /// <summary>Reading mode's look: System follows the window.</summary>
+    public string ReaderLook { get; set; } = "system";
     public bool EngineSuggests { get; set; } = false;
     public List<KeywordEntry> Keywords { get; set; } = [];
     public WindowBounds? Window { get; set; }

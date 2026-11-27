@@ -58,6 +58,9 @@
                     <Button Click="OnNewTabClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="New Tab (Ctrl+T)">
                         <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
                     </Button>
+                    <Button Click="OnSiteMenuClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="This site">
+                        <FontIcon Glyph="&#xE712;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
                     <Button Click="OnSettingsClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Settings (Ctrl+,)">
                         <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
                     </Button>
@@ -146,6 +149,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Button
                         Grid.Column="0"
@@ -163,6 +167,16 @@
                     </Button>
                     <Button
                         Grid.Column="1"
+                        Click="OnSiteMenuClick"
+                        Padding="8,7"
+                        CornerRadius="8"
+                        Background="{StaticResource PaletteTransparentBrush}"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="This site">
+                        <FontIcon Glyph="&#xE712;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                    </Button>
+                    <Button
+                        Grid.Column="2"
                         Click="OnSettingsClick"
                         Padding="8,7"
                         CornerRadius="8"
@@ -198,6 +212,9 @@
                 <Grid>
                     <!-- WebView2 Host Layer -->
                     <Grid x:Name="WebViewHostContainer" />
+
+                    <!-- The picture a sleeping tab shows until its page paints -->
+                    <Image x:Name="WakePictureImage" Stretch="UniformToFill" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
 
                     <!-- 2px Loading Progress Line -->
                     <ProgressBar
@@ -343,78 +360,50 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Minimal Settings Overlay (Ctrl+,) -->
-                    <Grid x:Name="SettingsOverlay" Visibility="Collapsed">
-                        <Border Background="{StaticResource PaletteScrimBrush}" PointerPressed="OnSettingsScrimPressed" />
-                        <Border
-                            Width="460"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center"
-                            CornerRadius="14"
-                            Padding="24"
-                            Background="{StaticResource PaletteGroundBrush}"
-                            BorderBrush="{StaticResource PaletteHairlineBrush}"
-                            BorderThickness="1">
-                            <StackPanel Spacing="16">
-                                <Grid>
-                                    <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
-                                    <Button Click="OnSettingsCloseClick" HorizontalAlignment="Right" Padding="6" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
-                                    </Button>
-                                </Grid>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="Appearance" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
-                                    <ComboBox x:Name="AppearanceCombo" HorizontalAlignment="Stretch" SelectionChanged="OnAppearanceChanged">
-                                        <ComboBoxItem Content="System" Tag="System" />
-                                        <ComboBoxItem Content="Light" Tag="Light" />
-                                        <ComboBoxItem Content="Dark" Tag="Dark" />
-                                    </ComboBox>
-                                </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="Tab Layout" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
-                                    <ComboBox x:Name="LayoutCombo" HorizontalAlignment="Stretch" SelectionChanged="OnLayoutChanged">
-                                        <ComboBoxItem Content="Down the left" Tag="Sidebar" />
-                                        <ComboBoxItem Content="Across the top" Tag="Top" />
-                                    </ComboBox>
-                                </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="Search Engine" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
-                                    <ComboBox x:Name="EngineCombo" HorizontalAlignment="Stretch" SelectionChanged="OnEngineChanged">
-                                        <ComboBoxItem Content="Google" Tag="Google" />
-                                        <ComboBoxItem Content="DuckDuckGo" Tag="DuckDuckGo" />
-                                        <ComboBoxItem Content="Bing" Tag="Bing" />
-                                        <ComboBoxItem Content="Ecosia" Tag="Ecosia" />
-                                        <ComboBoxItem Content="Startpage" Tag="Startpage" />
-                                        <ComboBoxItem Content="Kagi" Tag="Kagi" />
-                                        <ComboBoxItem Content="Brave Search" Tag="Brave" />
-                                        <ComboBoxItem Content="Qwant" Tag="Qwant" />
-                                        <ComboBoxItem Content="Custom" Tag="Custom" />
-                                    </ComboBox>
-                                    <TextBox
-                                        x:Name="CustomEngineBox"
-                                        PlaceholderText="https://example.com/search?q=%s"
-                                        Visibility="Collapsed"
-                                        LostFocus="OnCustomEngineLostFocus" />
-                                </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="Default Browser" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
-                                    <Button
-                                        Content="Make SearchWin Default Browser…"
-                                        Click="OnMakeDefaultBrowserClick"
-                                        HorizontalAlignment="Left"
-                                        Padding="12,7"
-                                        CornerRadius="8"
-                                        Background="{StaticResource PaletteWashBrush}"
-                                        Foreground="{StaticResource PaletteInkBrush}"
-                                        BorderThickness="0" />
-                                </StackPanel>
+                    <!-- Hidden on this site (Ctrl+Shift+U) -->
+                    <Border
+                        x:Name="HiddenPanel"
+                        Visibility="Collapsed"
+                        Width="380"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,12,0"
+                        CornerRadius="12"
+                        Background="{StaticResource PaletteGroundBrush}"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="8" Padding="14">
+                            <Grid>
+                                <TextBlock x:Name="HiddenTitle" Text="Hidden on this site" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
+                                <Button Click="OnHiddenCloseClick" HorizontalAlignment="Right" Padding="6" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Close (Esc)">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{StaticResource PaletteMutedBrush}" />
+                                </Button>
+                            </Grid>
+                            <TextBlock x:Name="HiddenEmpty" Text="Nothing is hidden here." FontSize="13" Foreground="{StaticResource PaletteMutedBrush}" />
+                            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="HiddenRows" Spacing="0" />
+                            </ScrollViewer>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Hide something…" Click="OnHideSomethingClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteWashBrush}" Foreground="{StaticResource PaletteInkBrush}" BorderThickness="0" />
+                                <Button x:Name="HiddenRestoreAll" Content="Restore all" Click="OnRestoreAllClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteTransparentBrush}" Foreground="{StaticResource PaletteMutedBrush}" BorderThickness="0" />
                             </StackPanel>
-                        </Border>
-                    </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Hide Elements pointing mode: one quiet line -->
+                    <Border
+                        x:Name="PickingBanner"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,16"
+                        Padding="14,8"
+                        CornerRadius="10"
+                        Background="{StaticResource PaletteGroundBrush}"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="1">
+                        <TextBlock x:Name="PickingText" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" Text="Click what to hide. ↑ ↓ widen or narrow, Esc to finish." />
+                    </Border>
                 </Grid>
             </Border>
 

@@ -1,0 +1,138 @@
+// search://settings. The host sends the catalog and the current values; every change is posted back and
+// the host answers with the new state. Only this page may talk to the host (it checks the sender).
+(function () {
+    var webview = window.chrome && window.chrome.webview;
+    if (!webview) return;
+    var content = document.getElementById("content");
+    var sections = document.getElementById("sections");
+    var find = document.getElementById("find");
+    var none = document.getElementById("none");
+    var state = null;
+
+    function send(msg) { msg.type = "settings"; webview.postMessage(msg); }
+    function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined) n.textContent = text;
+        return n;
+    }
+
+    function control(item, value) {
+        if (item.kind === "toggle") {
+            var label = el("label", "switch");
+            var box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = !!value;
+            box.setAttribute("aria-label", item.title);
+            box.addEventListener("change", function () { send({ op: "set", id: item.id, value: box.checked }); });
+            label.appendChild(box);
+            label.appendChild(document.createElement("span"));
+            return label;
+        }
+        if (item.kind === "select") {
+            var sel = document.createElement("select");
+            sel.setAttribute("aria-label", item.title);
+            item.options.forEach(function (o) {
+                var opt = document.createElement("option");
+                opt.value = o.value;
+                opt.textContent = o.title;
+                if (o.value === value) opt.selected = true;
+                sel.appendChild(opt);
+            });
+            sel.addEventListener("change", function () { send({ op: "set", id: item.id, value: sel.value }); });
+            return sel;
+        }
+        if (item.kind === "text") {
+            var input = document.createElement("input");
+            input.type = "text";
+            input.value = value || "";
+            input.placeholder = item.placeholder || "";
+            input.setAttribute("aria-label", item.title);
+            input.addEventListener("change", function () { send({ op: "set", id: item.id, value: input.value }); });
+            return input;
+        }
+        if (item.kind === "action") {
+            var b = el("button", "", item.button || item.title);
+            b.type = "button";
+            b.addEventListener("click", function () { send({ op: "action", id: item.id }); });
+            return b;
+        }
+        return document.createTextNode("");
+    }
+
+    function render() {
+        content.textContent = "";
+        sections.textContent = "";
+        state.sections.forEach(function (s) {
+            var a = el("a", "", s.title);
+            a.href = "#" + s.id;
+            sections.appendChild(a);
+
+            var sec = el("section");
+            sec.id = s.id;
+            sec.appendChild(el("h2", "", s.title));
+            var card = el("div", "card");
+            state.items.filter(function (i) { return i.section === s.id; }).forEach(function (item) {
+                if (item.showWhen && state.values[item.showWhen.id] !== item.showWhen.value) return;
+                var row = el("div", "row");
+                row.dataset.name = (item.title + " " + (item.keywords || "") + " " + (item.detail || "")).toLowerCase();
+                var label = el("div", "label");
+                label.appendChild(el("div", "title", item.title));
+                var detail = item.id === "tabs.sleep" ? (state.sleepDetail || "") : (item.detail || "");
+                if (detail) label.appendChild(el("div", "detail", detail));
+                row.appendChild(label);
+                row.appendChild(control(item, state.values[item.id]));
+                card.appendChild(row);
+            });
+            if (s.id === "shield") {
+                var list = el("div", "row");
+                list.dataset.name = "sites paused blocker off turned off";
+                var wrap = el("div", "label");
+                wrap.appendChild(el("div", "title", "Sites with the blocker off"));
+                if (!state.paused.length) wrap.appendChild(el("div", "detail", "None. Turn it off for one site from the site menu."));
+                list.appendChild(wrap);
+                card.appendChild(list);
+                if (state.paused.length) {
+                    var ul = el("ul", "sites");
+                    state.paused.forEach(function (host) {
+                        var li = el("li");
+                        li.dataset.name = host;
+                        li.appendChild(el("span", "", host));
+                        var back = el("button", "", "Turn on");
+                        back.type = "button";
+                        back.addEventListener("click", function () { send({ op: "action", id: "shield.unpause", value: host }); });
+                        li.appendChild(back);
+                        ul.appendChild(li);
+                    });
+                    card.appendChild(ul);
+                }
+            }
+            sec.appendChild(card);
+            content.appendChild(sec);
+        });
+        filter();
+    }
+
+    // The search box filters settings by name.
+    function filter() {
+        var q = find.value.trim().toLowerCase();
+        var any = false;
+        Array.prototype.forEach.call(content.querySelectorAll("section"), function (sec) {
+            var shown = 0;
+            Array.prototype.forEach.call(sec.querySelectorAll(".row, .sites li"), function (row) {
+                var hit = !q || (row.dataset.name || "").indexOf(q) >= 0 || sec.querySelector("h2").textContent.toLowerCase().indexOf(q) >= 0;
+                row.hidden = !hit;
+                if (hit) shown++;
+            });
+            sec.hidden = shown === 0;
+            if (shown) any = true;
+        });
+        none.hidden = any;
+    }
+
+    find.addEventListener("input", filter);
+    webview.addEventListener("message", function (e) {
+        if (e.data && e.data.items) { state = e.data; render(); }
+    });
+    send({ op: "get" });
+})();

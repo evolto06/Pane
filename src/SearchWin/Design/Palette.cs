@@ -79,6 +79,24 @@ public static class Palette
         (0.0, 0.0, 0.0),
         (0.0, 0.0, 0.0));
 
+    // Reading mode (Assets/Scripts/reader.css). The dark ground is the window's own; the text a shade
+    // softer than Ink, there being a lot of it.
+    public static readonly ColorPair ReaderGround = Pair(1.00, 0.11);
+    public static readonly ColorPair ReaderInk = Pair(0.09, 0.88);
+    public static readonly ColorPair ReaderQuiet = Pair(0.64, 0.54);
+    public static readonly ColorPair ReaderAside = Pair(0.33, 0.66);
+    public static readonly ColorPair ReaderRule = Pair(0.91, 0.20);
+    public static readonly ColorPair ReaderCode = Pair(0.96, 0.165);
+
+    // Hide Elements picker outline (Assets/Scripts/curtain_picker.js).
+    public static readonly ColorPair PickerOutline = Tint(
+        (0.09, 0.09, 0.09, 0.90),
+        (0.93, 0.93, 0.93, 0.90));
+
+    public static readonly ColorPair PickerFill = Tint(
+        (0.09, 0.09, 0.09, 0.07),
+        (0.93, 0.93, 0.93, 0.10));
+
     private static ColorPair Pair(double lightWhite, double darkWhite) =>
         new(FromWhite(lightWhite), FromWhite(darkWhite));
 
@@ -112,6 +130,58 @@ public static class Palette
     private static string ToCss(Color c) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"rgba({c.R}, {c.G}, {c.B}, {c.A / 255.0:0.##})");
+
+    public static string ToCss(ColorPair pair, bool dark) => ToCss(pair.Resolve(dark));
+
+    private static string Vars(bool dark, params (string Name, ColorPair Pair)[] items) =>
+        string.Concat(items.Select(i => $"--{i.Name}:{ToCss(i.Pair, dark)};"));
+
+    /// <summary>
+    /// The custom properties reading mode's stylesheet uses. Light by default, dark when the page's
+    /// color scheme is dark (the profile's PreferredColorScheme follows Appearance) or when the
+    /// reader's corner toggle puts data-searchwin-look on the root element.
+    /// </summary>
+    public static string ReaderCssVariables()
+    {
+        string Block(bool dark) =>
+            $"color-scheme:{(dark ? "dark" : "light")};" +
+            Vars(dark,
+                ("r-ground", ReaderGround), ("r-ink", ReaderInk), ("r-quiet", ReaderQuiet),
+                ("r-aside", ReaderAside), ("r-rule", ReaderRule), ("r-code", ReaderCode)) +
+            (dark ? "--r-picture:brightness(.92);" : "--r-picture:none;");
+
+        return $":root{{{Block(false)}}}" +
+               $"@media (prefers-color-scheme:dark){{:root:not([data-searchwin-look=light]){{{Block(true)}}}}}" +
+               $":root[data-searchwin-look=dark]{{{Block(true)}}}" +
+               $":root[data-searchwin-look=light]{{{Block(false)}}}";
+    }
+
+    /// <summary>
+    /// The custom properties the app's own pages (search://settings) use, following prefers-color-scheme.
+    /// </summary>
+    public static string PageCssVariables()
+    {
+        string Block(bool dark) =>
+            $"color-scheme:{(dark ? "dark" : "light")};" +
+            Vars(dark,
+                ("ground", Ground), ("ink", Ink), ("muted", Muted), ("faint", Faint),
+                ("hairline", Hairline), ("wash", Wash), ("hover", Hover), ("frame", Frame),
+                ("safe", Safe), ("unsafe", Unsafe));
+
+        return $":root{{{Block(false)}}}@media (prefers-color-scheme:dark){{:root{{{Block(true)}}}}}";
+    }
+
+    /// <summary>
+    /// Colors for the Hide Elements picker as a JSON object with a light and a dark set; the script
+    /// picks one by the page's prefers-color-scheme when picking starts.
+    /// </summary>
+    public static string PickerColorsJson()
+    {
+        string Set(bool dark) =>
+            $"{{\"outline\":\"{ToCss(PickerOutline, dark)}\",\"fill\":\"{ToCss(PickerFill, dark)}\"," +
+            $"\"tagText\":\"{ToCss(Ground, dark)}\",\"tagBack\":\"{ToCss(Ink, dark)}\"}}";
+        return $"{{\"light\":{Set(false)},\"dark\":{Set(true)}}}";
+    }
 
     public static bool IsSystemDark()
     {

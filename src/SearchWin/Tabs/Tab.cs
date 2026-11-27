@@ -168,6 +168,18 @@ public sealed partial class Tab : ObservableObject
 
     public void ClearPending() => PendingUrl = null;
 
+    /// <summary>Drops the host without disposing it (the caller has).</summary>
+    internal void DetachHost()
+    {
+        Host = null;
+        HasWebView = false;
+        IsLoading = false;
+        CanGoBack = false;
+        CanGoForward = false;
+    }
+
+    internal void SetPending(Uri url) => PendingUrl = url;
+
     public static bool SamePage(Uri one, Uri? other)
     {
         if (other is null) return false;

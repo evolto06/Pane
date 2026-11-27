@@ -33,7 +33,8 @@ public sealed partial class MainWindow : Window
     private double _dragStartWidth;
     private bool _syncingSelection;
     private bool _syncingOmniboxText;
-    private bool _syncingSettingsUi;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sleepTimer;
+    private bool _sleepTicking;
     private int _lastFocusRequest = -1;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _boundsTimer;
 
@@ -75,7 +76,14 @@ public sealed partial class MainWindow : Window
         RefreshLayout();
         RefreshTabs();
         RefreshOmnibox();
-        RefreshSettingsUi();
+        RefreshHiddenPanel();
+
+        _sleepTimer = DispatcherQueue.CreateTimer();
+        _sleepTimer.IsRepeating = true;
+        _sleepTimer.Interval = _browser.Sleeper.TickEvery;
+        _sleepTimer.Tick += OnSleepTick;
+        _sleepTimer.Start();
+        WatchMemory();
 
         Closed += OnWindowClosed;
     }
@@ -201,6 +209,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _boundsTimer.Stop();
+        _sleepTimer.Stop();
         SaveCurrentBounds();
         _browser.Dispose();
     }
@@ -268,10 +277,43 @@ public sealed partial class MainWindow : Window
             case nameof(Browser.FindStatus):
                 RefreshFindBar();
                 break;
-            case nameof(Browser.IsSettingsOpen):
-                SettingsOverlay.Visibility = _browser.IsSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
-                if (_browser.IsSettingsOpen) RefreshSettingsUi();
+            case nameof(Browser.HiddenPanelOpen):
+            case nameof(Browser.ActiveSiteHost):
+                RefreshHiddenPanel();
                 break;
+            case nameof(Browser.PickingTrouble):
+                UpdateActiveWebViewState();
+                break;
+        }
+    }
+
+    private Guid? _wakePictureTab;
+
+    private async void ShowWakePicture(Tab? active)
+    {
+        var picture = active?.WakePicture;
+        if (active is null || picture is null || !active.IsAsleep)
+        {
+            WakePictureImage.Visibility = Visibility.Collapsed;
+            WakePictureImage.Source = null;
+            _wakePictureTab = null;
+            return;
+        }
+        if (_wakePictureTab == active.Id) return;
+        _wakePictureTab = active.Id;
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(picture));
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            WakePictureImage.Source = bitmap;
+            WakePictureImage.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            WakePictureImage.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -284,6 +326,11 @@ public sealed partial class MainWindow : Window
         }
 
         var active = _browser.ActiveTab;
+        ShowWakePicture(active);
+        PickingBanner.Visibility = active?.IsPicking == true ? Visibility.Visible : Visibility.Collapsed;
+        PickingText.Text = _browser.PickingTrouble is { Length: > 0 } trouble
+            ? "Cannot hide that: " + trouble + ". Try something else, or Esc to finish."
+            : "Click what to hide. Up and down widen or narrow, Esc to finish.";
         LoadingBar.Visibility = active?.IsLoading == true ? Visibility.Visible : Visibility.Collapsed;
 
         if (active?.FailureMessage is { } msg)
@@ -766,37 +813,6 @@ public sealed partial class MainWindow : Window
         FindCountText.Text = _browser.FindStatus;
     }
 
-    private void RefreshSettingsUi()
-    {
-        _syncingSettingsUi = true;
-        try
-        {
-            SelectComboTag(AppearanceCombo, _browser.Appearance.ToString());
-            SelectComboTag(LayoutCombo, _browser.IsSidebar ? "Sidebar" : "Top");
-            SelectComboTag(EngineCombo, _browser.Settings.Engine.ToString());
-            CustomEngineBox.Text = _browser.Settings.CustomEngine;
-            CustomEngineBox.Visibility = _browser.Settings.Engine == SearchEngine.Custom
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
-        finally
-        {
-            _syncingSettingsUi = false;
-        }
-    }
-
-    private static void SelectComboTag(ComboBox combo, string tag)
-    {
-        for (var i = 0; i < combo.Items.Count; i++)
-        {
-            if (combo.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), tag, StringComparison.Ordinal))
-            {
-                combo.SelectedIndex = i;
-                return;
-            }
-        }
-    }
-
     // Input & Event Handlers
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -957,49 +973,133 @@ public sealed partial class MainWindow : Window
     private void OnToggleFoldClick(object sender, RoutedEventArgs e) => _browser.ToggleFold();
     private void OnNewTabClick(object sender, RoutedEventArgs e) => _browser.NewTab();
     private void OnSettingsClick(object sender, RoutedEventArgs e) => _browser.OpenSettings();
-    private void OnSettingsCloseClick(object sender, RoutedEventArgs e) => _browser.IsSettingsOpen = false;
-    private void OnSettingsScrimPressed(object sender, PointerRoutedEventArgs e) => _browser.IsSettingsOpen = false;
-    private void OnMakeDefaultBrowserClick(object sender, RoutedEventArgs e)
+    private void OnHiddenCloseClick(object sender, RoutedEventArgs e) => _browser.HiddenPanelOpen = false;
+
+    private void OnHideSomethingClick(object sender, RoutedEventArgs e)
     {
-        DefaultBrowser.RegisterCurrentUser();
-        DefaultBrowser.OpenSystemDefaultAppsPage();
+        _browser.HiddenPanelOpen = false;
+        if (_browser.ActiveTab is { IsPicking: false }) _browser.ToggleHiding();
     }
 
-    private void OnAppearanceChanged(object sender, SelectionChangedEventArgs e)
+    private void OnRestoreAllClick(object sender, RoutedEventArgs e) => _browser.RestoreAllHere();
+
+    private void RefreshHiddenPanel()
     {
-        if (_syncingSettingsUi) return;
-        if (AppearanceCombo.SelectedItem is ComboBoxItem item &&
-            Enum.TryParse<AppearanceMode>(item.Tag?.ToString(), out var mode))
+        HiddenPanel.Visibility = _browser.HiddenPanelOpen ? Visibility.Visible : Visibility.Collapsed;
+        var host = _browser.ActiveSiteHost;
+        HiddenTitle.Text = host.Length > 0 ? "Hidden on " + host : "Hidden on this site";
+        HiddenRows.Children.Clear();
+        foreach (var veil in _browser.HereVeils.ToList())
         {
-            _browser.SetAppearance(mode);
+            var row = new Grid { Padding = new Thickness(0, 8, 0, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock
+            {
+                Text = veil.Label,
+                FontSize = 13,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = (Brush)Application.Current.Resources["PaletteInkBrush"]
+            });
+            text.Children.Add(new TextBlock
+            {
+                Text = veil.Date.ToLocalTime().ToString("d MMM yyyy"),
+                FontSize = 11.5,
+                Foreground = (Brush)Application.Current.Resources["PaletteMutedBrush"]
+            });
+            Grid.SetColumn(text, 0);
+            var undo = new Button
+            {
+                Content = "Undo",
+                Padding = new Thickness(10, 4, 10, 4),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                Background = (Brush)Application.Current.Resources["PaletteWashBrush"],
+                Foreground = (Brush)Application.Current.Resources["PaletteInkBrush"],
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var captured = veil;
+            undo.Click += (_, _) => _browser.RestoreVeil(captured);
+            Grid.SetColumn(undo, 1);
+            row.Children.Add(text);
+            row.Children.Add(undo);
+            HiddenRows.Children.Add(row);
+        }
+        var any = HiddenRows.Children.Count > 0;
+        HiddenEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        HiddenRestoreAll.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSiteMenuClick(object sender, RoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout();
+        void Add(string text, Action act, bool enabled = true)
+        {
+            var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+            item.Click += (_, _) => act();
+            flyout.Items.Add(item);
+        }
+
+        var hasSite = _browser.ActiveSiteHost.Length > 0;
+        Add(_browser.IsBlockerPausedHere ? "Turn on blocker for this site" : "Turn off blocker for this site",
+            _browser.ToggleShieldForActiveSite, hasSite);
+        Add("Hide Elements...  (Ctrl+Shift+H)", _browser.ToggleHiding, hasSite);
+        Add("Hidden on this site...  (Ctrl+Shift+U)", _browser.ToggleHiddenPanel, hasSite);
+        Add("Reading mode  (Ctrl+Shift+R)", _browser.ToggleReader, hasSite);
+        flyout.ShowAt((FrameworkElement)sender);
+    }
+
+    // Sleeping tabs
+
+    private async void OnSleepTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_sleepTicking) return;
+        _sleepTicking = true;
+        try
+        {
+            RefreshLowMemory();
+            await _browser.SleepTickAsync();
+            _sleepTimer.Interval = _browser.Sleeper.TickEvery;
+        }
+        catch
+        {
+            // A tab that will not answer just stays awake until the next look.
+        }
+        finally
+        {
+            _sleepTicking = false;
         }
     }
 
-    private void OnLayoutChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>
+    /// Windows telling the app memory is short (MemoryManager) or the machine itself running low
+    /// (GlobalMemoryStatusEx) shortens every tab's wait to five minutes.
+    /// </summary>
+    private void WatchMemory()
     {
-        if (_syncingSettingsUi) return;
-        if (LayoutCombo.SelectedItem is ComboBoxItem item)
+        try
         {
-            var wantSidebar = item.Tag?.ToString() == "Sidebar";
-            if (wantSidebar != _browser.IsSidebar)
-                _browser.ToggleSidebar();
+            Windows.System.MemoryManager.AppMemoryUsageLimitChanging += (_, _) =>
+                DispatcherQueue.TryEnqueue(RefreshLowMemory);
+            Windows.System.MemoryManager.AppMemoryUsageIncreased += (_, _) =>
+                DispatcherQueue.TryEnqueue(RefreshLowMemory);
+        }
+        catch
+        {
+            // Not available: the polling in RefreshLowMemory still covers it.
         }
     }
 
-    private void OnEngineChanged(object sender, SelectionChangedEventArgs e)
+    private void RefreshLowMemory()
     {
-        if (_syncingSettingsUi) return;
-        if (EngineCombo.SelectedItem is ComboBoxItem item &&
-            Enum.TryParse<SearchEngine>(item.Tag?.ToString(), out var engine))
+        var appHigh = false;
+        try
         {
-            CustomEngineBox.Visibility = engine == SearchEngine.Custom ? Visibility.Visible : Visibility.Collapsed;
-            _browser.SetSearchEngine(engine);
+            var level = Windows.System.MemoryManager.AppMemoryUsageLevel;
+            appHigh = level is Windows.System.AppMemoryUsageLevel.High or Windows.System.AppMemoryUsageLevel.OverLimit;
         }
-    }
-
-    private void OnCustomEngineLostFocus(object sender, RoutedEventArgs e)
-    {
-        if (_syncingSettingsUi) return;
-        _browser.SetSearchEngine(SearchEngine.Custom, CustomEngineBox.Text);
+        catch { }
+        _browser.SetLowMemory(appHigh || MemoryPressure.SystemIsLow());
     }
 }

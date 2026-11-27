@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
+using SearchWin.Curtain;
 using SearchWin.Design;
 using SearchWin.Omnibox;
+using SearchWin.Shield;
 using SearchWin.Store;
 using SearchWin.Tabs;
 
@@ -46,6 +48,9 @@ public sealed partial class Browser : ObservableObject, IDisposable
     public Action<Action>? UiPost { get; set; }
     public HistoryStore History => _historyStore;
     public AppSettings Settings => _settingsStore.Current;
+    public ShieldPolicy Blocker { get; }
+    public CurtainStore Veils { get; }
+    public SleepManager Sleeper { get; }
     public int CreatedHostCount => _hostFactory.CreatedCount;
     public int AwakeTabCount => Tabs.Count(t => t.IsAwake);
     public int ClosedTabCount => _closedStack.Count;
@@ -108,9 +113,6 @@ public sealed partial class Browser : ObservableObject, IDisposable
     [ObservableProperty]
     private string _findStatus = "";
 
-    [ObservableProperty]
-    private bool _isSettingsOpen;
-
     // Events for the UI shell
     public event Action<string>? CopyTextRequested;
     public event Func<string?>? PasteTextRequested;
@@ -123,7 +125,8 @@ public sealed partial class Browser : ObservableObject, IDisposable
     public Browser(
         ITabHostFactory hostFactory,
         string? storeRoot = null,
-        HttpMessageHandler? networkHandler = null)
+        HttpMessageHandler? networkHandler = null,
+        Func<DateTimeOffset>? clock = null)
     {
         _hostFactory = hostFactory;
         _networkHandler = networkHandler;
@@ -137,6 +140,13 @@ public sealed partial class Browser : ObservableObject, IDisposable
         _columnWidth = Math.Clamp(_settingsStore.Current.ColumnWidth, Metrics.ColumnMinWidth, Metrics.ColumnMaxWidth);
         _isFolded = _settingsStore.Current.SidebarFolded;
         _appearance = _settingsStore.Current.Appearance;
+
+        Blocker = new ShieldPolicy(_settingsStore.Current, _settingsStore.Save);
+        Veils = new CurtainStore(root);
+        Sleeper = new SleepManager(() => Tabs.ToList(), () => ActiveTabId, () => Settings.TabSleep, clock);
+        Blocker.Changed += RefreshAllPageScripts;
+        Veils.Changed += OnVeilsChanged;
+        PrepareShield();
 
         _faviconCache = new FaviconCache(root);
         _debounceTimer = new Timer(_ => FlushOnUiThread(), null, Timeout.Infinite, Timeout.Infinite);
@@ -247,7 +257,10 @@ public sealed partial class Browser : ObservableObject, IDisposable
             return;
 
         if (ActiveTab is not null && ActiveTab.Id != tab.Id)
+        {
             ActiveTab.Touch();
+            ActiveTab.Host?.SetBackground(true);
+        }
 
         ActiveTab = tab;
         ActiveTabId = tab.Id;
@@ -262,8 +275,12 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
         if (!tab.IsBlank)
         {
-            EnsureHost(tab);
+            var host = EnsureHost(tab);
+            host.Resume();
+            host.SetBackground(false);
+            tab.IsSuspended = false;
         }
+        RefreshHereVeils();
 
         OnPropertyChanged(nameof(IsFieldVisible));
         if (writeSession && !_restoring)
@@ -334,6 +351,10 @@ public sealed partial class Browser : ObservableObject, IDisposable
         Uri? target = null;
         if (!string.IsNullOrWhiteSpace(uriString) && Uri.TryCreate(uriString, UriKind.Absolute, out var parsed))
             target = Address.Reachable(parsed) ?? parsed;
+
+        // A page loaded from the web can't open the app's own pages.
+        if (target is not null && !InternalPagePolicy.AllowsNavigation(target, opener.Url, browserInitiated: false))
+            return null;
 
         var tab = new Tab { OpenerId = opener.Id };
         if (target is not null)
@@ -552,8 +573,13 @@ public sealed partial class Browser : ObservableObject, IDisposable
         NavigateTab(tab, url);
     }
 
-    public void NavigateTab(Tab tab, Uri url)
+    public void NavigateTab(Tab tab, Uri url, bool keepSleptHistory = false)
     {
+        if (!keepSleptHistory)
+        {
+            tab.SleptHistory = [];
+            tab.SleptHistoryIndex = -1;
+        }
         var reachable = Address.Reachable(url) ?? url;
         tab.ClearPending();
         tab.FailureMessage = null;
@@ -568,6 +594,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
     public void OnNavigationCommitted(Tab tab, Uri url)
     {
         tab.Url = url;
+        if (ReferenceEquals(tab, ActiveTab)) RefreshHereVeils();
         tab.Favicon = _faviconCache.Lookup(url.Host)?.AbsoluteUri;
         tab.FailureMessage = null;
         tab.FailedAt = null;
@@ -897,8 +924,30 @@ public sealed partial class Browser : ObservableObject, IDisposable
     }
 
     // Navigation & View Commands
-    public void Back() => ActiveTab?.Host?.GoBack();
-    public void Forward() => ActiveTab?.Host?.GoForward();
+    public void Back()
+    {
+        if (ActiveTab is not { Host: { } host } tab) return;
+        // A woken tab has no session history of its own: fall back on the one it kept.
+        if (!host.CanGoBackNow && tab.SleptHistoryIndex > 0)
+        {
+            tab.SleptHistoryIndex--;
+            NavigateTab(tab, tab.SleptHistory[tab.SleptHistoryIndex], keepSleptHistory: true);
+            return;
+        }
+        host.GoBack();
+    }
+
+    public void Forward()
+    {
+        if (ActiveTab is not { Host: { } host } tab) return;
+        if (!host.CanGoForwardNow && tab.SleptHistoryIndex >= 0 && tab.SleptHistoryIndex < tab.SleptHistory.Count - 1)
+        {
+            tab.SleptHistoryIndex++;
+            NavigateTab(tab, tab.SleptHistory[tab.SleptHistoryIndex], keepSleptHistory: true);
+            return;
+        }
+        host.GoForward();
+    }
     public void Reload(bool bypassCache = false) => ActiveTab?.Host?.Reload(bypassCache);
     public void PrintActive() => ActiveTab?.Host?.Print();
 
@@ -962,6 +1011,8 @@ public sealed partial class Browser : ObservableObject, IDisposable
         Appearance = mode;
         Settings.Appearance = mode;
         _settingsStore.Save();
+        foreach (var tab in Tabs)
+            tab.Host?.ApplyColorScheme(mode);
         AppearanceChanged?.Invoke();
     }
 
@@ -972,8 +1023,6 @@ public sealed partial class Browser : ObservableObject, IDisposable
             Settings.CustomEngine = customTemplate;
         _settingsStore.Save();
     }
-
-    public void OpenSettings() => IsSettingsOpen = !IsSettingsOpen;
 
     public void OpenFind()
     {
@@ -1012,9 +1061,19 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void HandleEscape()
     {
-        if (IsSettingsOpen)
+        if (HiddenPanelOpen)
         {
-            IsSettingsOpen = false;
+            HiddenPanelOpen = false;
+            return;
+        }
+        if (ActiveTab is { IsPicking: true })
+        {
+            StopHiding();
+            return;
+        }
+        if (ActiveTab is { IsReading: true })
+        {
+            ExitReader();
             return;
         }
         if (IsOmniboxOpen)

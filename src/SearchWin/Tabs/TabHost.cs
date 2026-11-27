@@ -9,6 +9,7 @@ using SearchWin.Design;
 using SearchWin.Omnibox;
 using SearchWin.Shell;
 using SearchWin.Store;
+using Windows.Storage.Streams;
 using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 
 namespace SearchWin.Tabs;
@@ -49,7 +50,15 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
 
             var userDataFolder = System.IO.Path.Combine(StorePaths.DefaultRootFolder(), "WebView2");
             System.IO.Directory.CreateDirectory(userDataFolder);
-            _sharedEnv = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, null);
+
+            // search:// is the app's own scheme (the Settings page), served from embedded assets.
+            var options = new CoreWebView2EnvironmentOptions();
+            options.CustomSchemeRegistrations.Add(new CoreWebView2CustomSchemeRegistration(InternalPage.Scheme)
+            {
+                TreatAsSecure = 1,
+                HasAuthorityComponent = true
+            });
+            _sharedEnv = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options);
             return _sharedEnv;
         }
         finally
@@ -59,7 +68,7 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
     }
 }
 
-public sealed class WebView2TabHost : ITabHost
+public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 {
     private readonly Tab _tab;
     private readonly Browser _browser;
@@ -68,13 +77,20 @@ public sealed class WebView2TabHost : ITabHost
     private readonly Func<Task<CoreWebView2Environment>> _getEnv;
     private readonly WebView2 _webView;
     private readonly Task _initTask;
+    private readonly PageScriptSet _scripts = new();
+    private CoreWebView2Environment? _env;
     private CoreWebView2? _core;
     private Uri? _queuedUrl;
+    private Uri? _pageUri;
+    private string? _browserNav;
     private bool _findScriptInjected;
     private bool _disposed;
-    private readonly string _bridgeNonce = Guid.NewGuid().ToString("N");
+    private int _downloads;
 
     public WebView2 View => _webView;
+    public string BridgeNonce => _scripts.Nonce;
+    public bool CanGoBackNow => _core?.CanGoBack == true;
+    public bool CanGoForwardNow => _core?.CanGoForward == true;
 
     public WebView2TabHost(
         Tab tab,
@@ -104,15 +120,16 @@ public sealed class WebView2TabHost : ITabHost
     {
         if (_disposed) return;
         _webView.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        SetBackground(!visible);
     }
 
     private async Task InitializeAsync()
     {
         try
         {
-            var env = await _getEnv();
+            _env = await _getEnv();
             if (_disposed) return;
-            await _webView.EnsureCoreWebView2Async(env);
+            await _webView.EnsureCoreWebView2Async(_env);
             if (_disposed) return;
 
             _core = _webView.CoreWebView2;
@@ -125,17 +142,22 @@ public sealed class WebView2TabHost : ITabHost
             _core.HistoryChanged += OnHistoryChanged;
             _core.DocumentTitleChanged += OnDocumentTitleChanged;
             _core.NavigationCompleted += OnNavigationCompleted;
+            _core.DOMContentLoaded += OnDomContentLoaded;
             _core.FaviconChanged += OnFaviconChanged;
             _core.NewWindowRequested += OnNewWindowRequested;
             _core.WebMessageReceived += OnWebMessageReceived;
+            _core.IsDocumentPlayingAudioChanged += OnAudioChanged;
+            _core.DownloadStarting += OnDownloadStarting;
+
+            // Shield: every request passes through here; a blocked one gets an empty 403.
+            _core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            _core.WebResourceRequested += OnWebResourceRequested;
 
             // The page key bridge handles every shortcut, so Chromium's own accelerators
             // (Ctrl+P, Ctrl+R, Alt+Left, ...) are turned off to avoid running a command twice.
             _core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-            var keyScript = ScriptLoader.Load("page_keys.js")
-                .Replace("__TABLE__", JsonSerializer.Serialize(Commands.BridgeNames()))
-                .Replace("__NONCE__", _bridgeNonce);
-            await _core.AddScriptToExecuteOnDocumentCreatedAsync(keyScript);
+            ApplyColorScheme(_browser.Appearance);
+            await _scripts.InstallAllAsync(this, _browser.Blocker, _browser.Veils);
             if (_disposed) return;
 
             if (_queuedUrl is not null)
@@ -151,6 +173,85 @@ public sealed class WebView2TabHost : ITabHost
         }
     }
 
+    // ---- document-created scripts ----
+
+    public Task<string> AddDocumentCreatedAsync(string script) =>
+        _core is null ? Task.FromResult("") : _core.AddScriptToExecuteOnDocumentCreatedAsync(script).AsTask();
+
+    public void RemoveDocumentCreated(string id)
+    {
+        if (!string.IsNullOrEmpty(id)) _core?.RemoveScriptToExecuteOnDocumentCreated(id);
+    }
+
+    public void RefreshPageScripts()
+    {
+        if (_core is null || _disposed) return;
+        _ = RefreshScriptsSafeAsync();
+    }
+
+    private async Task RefreshScriptsSafeAsync()
+    {
+        try { await _scripts.RefreshAsync(this, _browser.Blocker, _browser.Veils); }
+        catch { }
+    }
+
+    // ---- requests ----
+
+    private void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
+    {
+        if (_env is null || !Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri)) return;
+
+        if (InternalPagePolicy.IsInternal(uri))
+        {
+            ServeInternal(args, uri);
+            return;
+        }
+
+        if (uri.Scheme is not ("http" or "https")) return;
+
+        // The page itself is never blocked, only what it asks for.
+        if (args.ResourceContext == CoreWebView2WebResourceContext.Document &&
+            _pageUri is not null && InternalPagePolicy.SameAddress(uri, _pageUri))
+            return;
+
+        if (_browser.Blocker.ShouldBlock(uri, _pageUri))
+            args.Response = _env.CreateWebResourceResponse(null, 403, "Blocked", "");
+    }
+
+    private void ServeInternal(CoreWebView2WebResourceRequestedEventArgs args, Uri uri)
+    {
+        var env = _env!;
+        // Only an internal page (or the browser's own navigation to one) is served its assets: a web page
+        // that fetches or frames search:// gets a 403.
+        if (!InternalPagePolicy.AllowsRequest(uri, _pageUri))
+        {
+            args.Response = env.CreateWebResourceResponse(null, 403, "Refused", "");
+            return;
+        }
+
+        var page = InternalPageServer.TryGet(uri);
+        if (page is null)
+        {
+            args.Response = env.CreateWebResourceResponse(null, 404, "Not found", "");
+            return;
+        }
+
+        var headers = $"Content-Type: {page.ContentType}\r\nCache-Control: no-store\r\n" +
+                      $"Content-Security-Policy: {InternalPageServer.ContentSecurityPolicy}";
+        args.Response = env.CreateWebResourceResponse(new MemoryStream(page.Body).AsRandomAccessStream(), 200, "OK", headers);
+    }
+
+    private bool ConsumeBrowserNavigation(Uri target)
+    {
+        var expected = _browserNav;
+        if (expected is null || !Uri.TryCreate(expected, UriKind.Absolute, out var want)) return false;
+        if (!InternalPagePolicy.SameAddress(want, target)) return false;
+        _browserNav = null;
+        return true;
+    }
+
+    // ---- navigation events ----
+
     private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
     {
         _findScriptInjected = false;
@@ -163,6 +264,15 @@ public sealed class WebView2TabHost : ITabHost
                 _dispatcher.TryEnqueue(() => Navigate(reachable));
                 return;
             }
+
+            // A page loaded from the web can't open the app's own pages; the browser itself can.
+            var byBrowser = InternalPagePolicy.IsInternal(uri) && ConsumeBrowserNavigation(uri);
+            if (!InternalPagePolicy.AllowsNavigation(uri, _pageUri, byBrowser))
+            {
+                args.Cancel = true;
+                return;
+            }
+            _pageUri = uri;
         }
 
         _dispatcher.TryEnqueue(() =>
@@ -170,6 +280,10 @@ public sealed class WebView2TabHost : ITabHost
             _tab.IsLoading = true;
             _tab.LoadProgress = 0.25;
             _tab.FailureMessage = null;
+            _tab.IsReading = false;
+            _tab.IsPicking = false;
+            _tab.HasUnsentText = false;
+            _tab.InCall = false;
         });
     }
 
@@ -197,6 +311,15 @@ public sealed class WebView2TabHost : ITabHost
         _dispatcher.TryEnqueue(() => _browser.OnTitleChanged(_tab, title));
     }
 
+    private void OnDomContentLoaded(CoreWebView2 sender, CoreWebView2DOMContentLoadedEventArgs args)
+    {
+        // The woken page has something to show: its picture goes.
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (_tab.IsAsleep) _tab.FinishWake();
+        });
+    }
+
     private void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         _dispatcher.TryEnqueue(() =>
@@ -205,6 +328,15 @@ public sealed class WebView2TabHost : ITabHost
             _tab.LoadProgress = 1.0;
             _tab.CanGoBack = sender.CanGoBack;
             _tab.CanGoForward = sender.CanGoForward;
+            if (_tab.IsAsleep) _tab.FinishWake();
+
+            if (args.IsSuccess && _tab.PendingScroll is { } scroll)
+            {
+                _tab.PendingScroll = null;
+                var x = scroll.X.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var y = scroll.Y.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                _ = RunScriptAsync($"window.scrollTo({x},{y})");
+            }
 
             if (!args.IsSuccess && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
             {
@@ -264,8 +396,9 @@ public sealed class WebView2TabHost : ITabHost
                         if (newHost._core is not null)
                             args.NewWindow = newHost._core;
                     }
-                    args.Handled = true;
                 }
+                // Refused (a web page opening search://) or made: either way no stray window.
+                args.Handled = true;
             }
             finally
             {
@@ -274,6 +407,29 @@ public sealed class WebView2TabHost : ITabHost
         });
     }
 
+    // ---- state the sleeping rules look at ----
+
+    private void OnAudioChanged(CoreWebView2 sender, object args)
+    {
+        var playing = sender.IsDocumentPlayingAudio;
+        _dispatcher.TryEnqueue(() => _tab.IsAudible = playing);
+    }
+
+    private void OnDownloadStarting(CoreWebView2 sender, CoreWebView2DownloadStartingEventArgs args)
+    {
+        var op = args.DownloadOperation;
+        _downloads++;
+        _dispatcher.TryEnqueue(() => _tab.IsDownloading = true);
+        op.StateChanged += (o, _) =>
+        {
+            if (o.State == CoreWebView2DownloadState.InProgress) return;
+            _downloads = Math.Max(0, _downloads - 1);
+            _dispatcher.TryEnqueue(() => _tab.IsDownloading = _downloads > 0);
+        };
+    }
+
+    // ---- messages from page scripts ----
+
     private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         try
@@ -281,14 +437,36 @@ public sealed class WebView2TabHost : ITabHost
             using var doc = JsonDocument.Parse(args.WebMessageAsJson);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
-            if (!root.TryGetProperty("nonce", out var n) || n.GetString() != _bridgeNonce) return;
-            if (!root.TryGetProperty("type", out var t) || t.GetString() != "key") return;
-            var combo = root.TryGetProperty("combo", out var c) ? c.GetString() : null;
-            if (combo is null) return;
+            var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
 
-            var cmd = Commands.MatchBridgeName(combo);
-            if (cmd is not null)
-                _dispatcher.TryEnqueue(() => cmd.Execute(_browser));
+            // The Settings page talks to the host, and only that page.
+            if (type == "settings")
+            {
+                Uri.TryCreate(args.Source, UriKind.Absolute, out var source);
+                if (!InternalPagePolicy.MayChangeSettings(source)) return;
+                var clone = root.Clone();
+                _dispatcher.TryEnqueue(() =>
+                {
+                    var state = _browser.HandleSettingsMessage(clone);
+                    if (_core is not null && !_disposed) _core.PostWebMessageAsJson(state);
+                });
+                return;
+            }
+
+            if (!root.TryGetProperty("nonce", out var n) || n.GetString() != _scripts.Nonce) return;
+
+            if (type == "key")
+            {
+                var combo = root.TryGetProperty("combo", out var c) ? c.GetString() : null;
+                if (combo is null) return;
+                var cmd = Commands.MatchBridgeName(combo);
+                if (cmd is not null)
+                    _dispatcher.TryEnqueue(() => cmd.Execute(_browser));
+                return;
+            }
+
+            var copy = root.Clone();
+            _dispatcher.TryEnqueue(() => _browser.HandlePageMessage(_tab, copy));
         }
         catch (JsonException)
         {
@@ -296,9 +474,12 @@ public sealed class WebView2TabHost : ITabHost
         }
     }
 
+    // ---- ITabHost ----
+
     public void Navigate(Uri url)
     {
         if (_disposed) return;
+        _browserNav = Address.Format(url);
         if (_core is null)
         {
             _queuedUrl = url;
@@ -310,7 +491,12 @@ public sealed class WebView2TabHost : ITabHost
     private void NavigateCore(Uri url)
     {
         if (_core is null) return;
-        _core.Navigate(Address.Format(url));
+        // The first loads of a launch wait for Shield, a second at most.
+        _browser.Blocker.WhenReady(() => _dispatcher.TryEnqueue(() =>
+        {
+            if (_core is not null && !_disposed)
+                _core.Navigate(Address.Format(url));
+        }));
     }
 
     public void Reload(bool bypassCache = false)
@@ -327,6 +513,73 @@ public sealed class WebView2TabHost : ITabHost
     public void GoForward() { if (_core?.CanGoForward == true) _core.GoForward(); }
     public void FocusPage() => _webView.Focus(FocusState.Programmatic);
     public void Print() => _core?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+
+    public async Task<string?> RunScriptAsync(string script)
+    {
+        if (_core is null || _disposed) return null;
+        try { return await _core.ExecuteScriptAsync(script); }
+        catch { return null; }
+    }
+
+    /// <summary>Appearance sets the page's prefers-color-scheme with no reload.</summary>
+    public void ApplyColorScheme(AppearanceMode mode)
+    {
+        if (_core is null || _disposed) return;
+        try
+        {
+            _core.Profile.PreferredColorScheme = mode switch
+            {
+                AppearanceMode.Light => CoreWebView2PreferredColorScheme.Light,
+                AppearanceMode.Dark => CoreWebView2PreferredColorScheme.Dark,
+                _ => CoreWebView2PreferredColorScheme.Auto
+            };
+        }
+        catch { }
+    }
+
+    public void SetBackground(bool background)
+    {
+        if (_core is null || _disposed) return;
+        try
+        {
+            _core.MemoryUsageTargetLevel = background
+                ? CoreWebView2MemoryUsageTargetLevel.Low
+                : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        catch { }
+    }
+
+    public async Task SuspendAsync()
+    {
+        if (_core is null || _disposed) return;
+        try { await _core.TrySuspendAsync(); }
+        catch { }
+    }
+
+    public void Resume()
+    {
+        if (_core is null || _disposed) return;
+        try { if (_core.IsSuspended) _core.Resume(); }
+        catch { }
+    }
+
+    public async Task<byte[]?> CapturePreviewAsync()
+    {
+        if (_core is null || _disposed) return null;
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            await _core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            stream.Seek(0);
+            using var memory = new MemoryStream();
+            await stream.AsStreamForRead().CopyToAsync(memory);
+            return memory.Length == 0 ? null : memory.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public async Task<FindPageResult> FindAsync(string query, bool forward, bool findNext)
     {

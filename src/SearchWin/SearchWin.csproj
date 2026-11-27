@@ -24,5 +24,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\Scripts\**\*" />
+    <EmbeddedResource Include="Assets\Pages\**\*" />
   </ItemGroup>
 </Project>
