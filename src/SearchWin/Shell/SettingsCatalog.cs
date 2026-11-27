@@ -17,7 +17,8 @@ public sealed record SettingDef(
     string? Detail = null,
     string? Keywords = null,
     string? Placeholder = null,
-    string? Button = null);
+    string? Button = null,
+    string? ShowWhen = null);
 
 /// <summary>
 /// What the Settings page shows, and how a change is applied. Every change writes settings.json and
@@ -32,6 +33,7 @@ public static class SettingsCatalog
         ("engine", "Search engine"),
         ("shield", "Shield"),
         ("appearance", "Appearance"),
+        ("extensions", "Extensions"),
     ];
 
     public static readonly IReadOnlyList<SettingDef> All =
@@ -83,11 +85,57 @@ public static class SettingsCatalog
         new("appearance", "appearance", "Appearance", "select",
             [new("System", "System"), new("Light", "Light"), new("Dark", "Dark")],
             Keywords: "theme dark light mode color"),
+
+        // Phase 4. Each is off until turned on, except the site card and the updater.
+        new("extras.siteCard", "general", "Site card", "toggle",
+            Detail: "Click a tab's icon for the site, whether the connection is secure, zoom, and what the site may use.",
+            Keywords: "permissions camera microphone location notifications zoom secure"),
+        new("extras.updater", "general", "Update automatically", "toggle",
+            Detail: "Checks once a day, with nothing about you in the request. An update installs at the next launch and never restarts the app on its own.",
+            Keywords: "updates version"),
+        new("extras.floatVideo", "general", "Float video", "toggle",
+            Detail: "Ctrl+Shift+P puts the largest playing video in a small window above other apps.", Keywords: "picture in picture pip"),
+        new("extras.dusk", "general", "Darken this site", "toggle",
+            Detail: "Ctrl+Shift+D darkens a light page with its own colors. Remembered per site.", Keywords: "dark mode night"),
+        new("extras.siteStyles", "general", "Site styles", "toggle",
+            Detail: "Your own CSS for a site, from the site menu, applied on every visit.", Keywords: "css stylesheet custom"),
+        new("extras.capture", "general", "Capture", "toggle",
+            Detail: "Pictures of the page, the whole page or a region, copied to the clipboard.", Keywords: "screenshot snap"),
+        new("extras.blockedPopups", "general", "Show blocked pop-ups", "toggle",
+            Detail: "A page's window that was refused is noted beside its title, to open or always allow.", Keywords: "popup windows"),
+        new("extras.passwords", "general", "Passwords", "toggle",
+            Detail: "Saved in Windows Credential Manager. Offered under a sign-in field for that site only; nothing is filled until you pick one.",
+            Keywords: "logins sign in credentials autofill"),
+        new("passwords.import", "general", "Import passwords", "action",
+            Detail: "From a Chrome or Edge CSV export.", Button: "Choose a CSV file…", ShowWhen: "extras.passwords"),
+        new("passwords.list", "general", "Saved passwords", "list",
+            Detail: "Copying a password asks for Windows Hello.", ShowWhen: "extras.passwords"),
+        new("import.chrome", "general", "Bring things over: Chrome", "action",
+            Detail: "Bookmarks, history and open tabs. Running it again adds nothing twice.", Button: "Bring over", Keywords: "import"),
+        new("import.edge", "general", "Bring things over: Edge", "action",
+            Detail: "Bookmarks, history and open tabs.", Button: "Bring over", Keywords: "import"),
+        new("import.firefox", "general", "Bring things over: Firefox", "action",
+            Detail: "Bookmarks.", Button: "Bring over", Keywords: "import"),
+        new("import.arc", "general", "Bring things over: Arc", "action",
+            Detail: "Spaces and pins, if Arc's StorableSidebar.json is on this computer.", Button: "Bring over", Keywords: "import"),
+        new("extras.liveFolders", "tabs", "Live folders", "toggle",
+            Detail: "A folder of pins can follow an RSS or Atom feed, from its menu. Needs Folders in pinned tabs.", Keywords: "rss atom feed"),
+        new("extras.spaceRoutes", "tabs", "Send links to a space", "toggle",
+            Detail: "Links to chosen sites from other apps open in a chosen space. Needs Spaces.", Keywords: "route links spaces"),
+        new("routes.list", "tabs", "Sites and their spaces", "list", Placeholder: "notion.so", Button: "Add", ShowWhen: "extras.spaceRoutes"),
+
+        new("extras.extensions", "extensions", "Chrome extensions", "toggle",
+            Detail: "Restart SearchWin after turning this on or off.", Keywords: "add-ons plugins crx"),
+        new("extensions.list", "extensions", "Installed", "list",
+            Detail: "Paste a Chrome Web Store link to add one.", Placeholder: "https://chromewebstore.google.com/detail/…", Button: "Add",
+            ShowWhen: "extras.extensions"),
+        new("extensions.unpacked", "extensions", "Load unpacked", "action",
+            Detail: "A folder of your own, for development. Its row has a Reload button.", Button: "Choose a folder…", ShowWhen: "extras.extensions"),
     ];
 
     public static SettingDef? Find(string id) => All.FirstOrDefault(d => d.Id == id);
 
-    public static IReadOnlyDictionary<string, object?> Values(Browser b) => new Dictionary<string, object?>
+    public static IReadOnlyDictionary<string, object?> Values(Browser b) => SettingsExtras.WithExtras(b, new Dictionary<string, object?>
     {
         ["tabs.position"] = b.IsSidebar ? "Sidebar" : "Top",
         ["tabs.sleep"] = b.Settings.TabSleep.ToString(),
@@ -105,7 +153,7 @@ public static class SettingsCatalog
         ["organizing.downloads"] = b.GetOrganizing("downloads"),
         ["organizing.peek"] = b.GetOrganizing("peek"),
         ["organizing.privateTabs"] = b.GetOrganizing("privateTabs"),
-    };
+    });
 
     public static string SnapshotJson(Browser b)
     {
@@ -118,11 +166,16 @@ public static class SettingsCatalog
                 detail = d.Detail, keywords = d.Keywords, placeholder = d.Placeholder, button = d.Button,
                 showWhen = d.Id == "engine.custom" ? new { id = "engine.name", value = (object)"Custom" }
                     : d.Id == "organizing.bookmarksBar" ? new { id = "organizing.bookmarks", value = (object)true }
+                    : d.ShowWhen is { } when ? new { id = when, value = (object)true }
                     : null
             }),
             values = Values(b),
             paused = b.Blocker.Paused,
             sleepDetail = SleepPolicy.Detail(b.Settings.TabSleep),
+            lists = SettingsExtras.Lists(b),
+            choices = SettingsExtras.Choices(b),
+            notices = SettingsExtras.Notices(b),
+            busy = b.ExtensionBusy,
         };
         return JsonSerializer.Serialize(state, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
     }
@@ -155,6 +208,9 @@ public static class SettingsCatalog
                 if (!Enum.TryParse<AppearanceMode>(value.GetString(), out var mode)) return false;
                 b.SetAppearance(mode);
                 return true;
+            case var _ when id.StartsWith("extras.", StringComparison.Ordinal) &&
+                            value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                return b.SetExtra(id["extras.".Length..], value.GetBoolean());
             case var _ when id.StartsWith("organizing.", StringComparison.Ordinal) &&
                             value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                 return b.SetOrganizing(id["organizing.".Length..], value.GetBoolean());
@@ -175,7 +231,7 @@ public static class SettingsCatalog
                 b.Blocker.Pause(value.GetString() ?? "", false);
                 return true;
             default:
-                return false;
+                return SettingsExtras.Act(b, id, value);
         }
     }
 }

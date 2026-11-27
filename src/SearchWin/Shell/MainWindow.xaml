@@ -63,6 +63,11 @@
                 </ScrollViewer>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <StackPanel x:Name="ExtensionsStripTop" Orientation="Horizontal" Spacing="2" Visibility="Collapsed">
+                        <Button x:Name="ExtensionsButtonTop" Click="OnExtensionsClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Extensions">
+                            <FontIcon Glyph="&#xEA86;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                        </Button>
+                    </StackPanel>
                     <Button Click="OnNewTabClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="New Tab (Ctrl+T)">
                         <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
                     </Button>
@@ -179,7 +184,13 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="ExtensionsStripSide" Grid.Column="3" Orientation="Horizontal" Spacing="2" Visibility="Collapsed">
+                        <Button x:Name="ExtensionsButtonSide" Click="OnExtensionsClick" Padding="8,7" CornerRadius="8" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Extensions">
+                            <FontIcon Glyph="&#xEA86;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                        </Button>
+                    </StackPanel>
                     <Button
                         Grid.Column="0"
                         Click="OnNewTabClick"
@@ -506,6 +517,9 @@
                             <Button x:Name="DownloadsClear" Content="Clear finished" Click="OnDownloadsClearClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteTransparentBrush}" Foreground="{StaticResource PaletteMutedBrush}" BorderThickness="0" />
                         </StackPanel>
                     </Border>
+
+                    <!-- Phase 4 cards (site card, site style, password offers, update, capture), built in code -->
+                    <Grid x:Name="ExtrasLayer" />
 
                     <!-- Catches a tab being dragged over the page (the page itself would swallow the drop) -->
                     <Grid

@@ -223,6 +223,14 @@ public static class Palette
         return $"{{\"light\":{Set(false)},\"dark\":{Set(true)}}}";
     }
 
+    /// <summary>
+    /// The two lightness levels Darken this site works between (dark ground, dark ink, as 0 to 1), taken from
+    /// the palette so the page matches the window.
+    /// </summary>
+    public static string DuskLevelsJson() =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{{\"ground\":{Ground.Dark.R / 255.0:0.###},\"ink\":{Ink.Dark.R / 255.0:0.###}}}");
+
     public static bool IsSystemDark()
     {
         try

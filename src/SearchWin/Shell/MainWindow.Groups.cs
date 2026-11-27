@@ -168,6 +168,30 @@ public sealed partial class MainWindow
             PinFoldersPanel.Children.Add(BuildPinFolderHeader(folder, pins.Count));
             if (folder.Collapsed) continue;
 
+            // A live folder also lists what its feed brought.
+            if (_browser.LiveFor(folder) is { } live)
+            {
+                foreach (var item in live.Items)
+                {
+                    var link = item;
+                    var row = new Button
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Margin = new Thickness(10, 0, 0, 0),
+                        Padding = new Thickness(6, 4, 6, 4),
+                        Background = Res("PaletteTransparentBrush"),
+                        BorderThickness = new Thickness(0),
+                        Content = new TextBlock { Text = link.Title, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Res("PaletteMutedBrush") }
+                    };
+                    ToolTipService.SetToolTip(row, link.Title);
+                    row.Click += (_, _) => _browser.OpenFeedItem(link);
+                    PinFoldersPanel.Children.Add(row);
+                }
+                if (live.Problem is { } problem)
+                    PinFoldersPanel.Children.Add(new TextBlock { Text = problem, FontSize = 11, Margin = new Thickness(14, 0, 0, 4), Foreground = Res("PaletteUnsafeBrush") });
+            }
+
             var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 5, Margin = new Thickness(10, 0, 0, 0) };
             foreach (var pin in pins)
                 wrap.Children.Add(BuildPinSquare(pin));
@@ -226,6 +250,18 @@ public sealed partial class MainWindow
             if (text is not null) _browser.RenamePinFolder(folder, text);
         };
         menu.Items.Add(rename);
+        if (_browser.LiveFoldersEnabled)
+        {
+            var live = _browser.LiveFor(folder);
+            var follow = new MenuFlyoutItem { Text = live is null ? "Follow a feed…" : "Stop following the feed" };
+            follow.Click += async (_, _) =>
+            {
+                if (live is not null) { _browser.UnfollowFeed(folder); return; }
+                var address = await PromptAsync("Follow a feed", "", "Follow");
+                if (address is not null) await _browser.FollowFeedAsync(folder, address);
+            };
+            menu.Items.Add(follow);
+        }
         var delete = new MenuFlyoutItem { Text = "Delete folder (keeps its pins)" };
         delete.Click += (_, _) => _browser.DeletePinFolder(folder);
         menu.Items.Add(delete);

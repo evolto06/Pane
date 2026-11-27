@@ -50,6 +50,7 @@ public sealed partial class Browser
         foreach (var child in PinFolders.Where(f => f.Parent == folder.Id))
             child.Parent = null;
         PinFolders.Remove(folder);
+        _feeds?.Forget(folder.Id);
         SavePins();
         FlushSession();
     }

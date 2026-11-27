@@ -37,3 +37,5 @@ button:hover { background: var(--hover); }
 .empty { color: var(--faint); padding: 12px 16px; }
 #none { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.add { display: flex; gap: 8px; align-items: center; }
+.buttons { display: flex; gap: 6px; flex: none; }

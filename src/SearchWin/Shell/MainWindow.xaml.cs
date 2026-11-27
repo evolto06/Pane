@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
         RefreshHiddenPanel();
         StartDownloadsUi();
         RefreshOrganizing();
+        StartExtrasUi();
 
         _sleepTimer = DispatcherQueue.CreateTimer();
         _sleepTimer.IsRepeating = true;
@@ -197,9 +198,10 @@ public sealed partial class MainWindow : Window
     private static bool IsRectOnAnyDisplay(RectInt32 rect)
     {
         var displays = DisplayArea.FindAll();
-        foreach (var display in displays)
+        // By index: enumerating the WinRT list throws "No such interface supported" under this projection.
+        for (var i = 0; i < displays.Count; i++)
         {
-            var area = display.WorkArea;
+            var area = displays[i].WorkArea;
             var overlaps = rect.X < area.X + area.Width &&
                            rect.X + rect.Width > area.X &&
                            rect.Y < area.Y + area.Height &&
@@ -269,7 +271,7 @@ public sealed partial class MainWindow : Window
         {
             UpdateActiveWebViewState();
         }
-        if (e.PropertyName is nameof(Tab.Label) or nameof(Tab.Title) or nameof(Tab.Favicon) or nameof(Tab.IsPinned) or nameof(Tab.PinLetter) or nameof(Tab.Monogram))
+        if (e.PropertyName is nameof(Tab.Label) or nameof(Tab.Title) or nameof(Tab.Favicon) or nameof(Tab.IsPinned) or nameof(Tab.PinLetter) or nameof(Tab.Monogram) or nameof(Tab.BlockedPopups))
         {
             RefreshTabs();
         }
@@ -364,6 +366,7 @@ public sealed partial class MainWindow : Window
             peekHost.SetVisible(true);
 
         var active = _browser.ActiveTab;
+        HideExtrasCards();
         ShowWakePicture(active);
         PickingBanner.Visibility = active?.IsPicking == true ? Visibility.Visible : Visibility.Collapsed;
         PickingText.Text = _browser.PickingTrouble is { Length: > 0 } trouble
@@ -544,6 +547,13 @@ public sealed partial class MainWindow : Window
 
         var glyph = BuildTabGlyph(tab, 14);
         glyph.Margin = new Thickness(0, 0, 8, 0);
+        // The site card: a click on the icon of the tab that is in front.
+        glyph.Tapped += (_, e) =>
+        {
+            if (tab.Id != _browser.ActiveTabId || !_browser.Extras.SiteCard) return;
+            _browser.RequestSiteCard();
+            e.Handled = true;
+        };
         Grid.SetColumn(glyph, 0);
         grid.Children.Add(glyph);
 
@@ -566,6 +576,7 @@ public sealed partial class MainWindow : Window
             marked.Children.Add(title);
             title = marked;
         }
+        title = AddPopupNote(title, tab);
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
@@ -1164,6 +1175,19 @@ public sealed partial class MainWindow : Window
         Add("Hide Elements...  (Ctrl+Shift+H)", _browser.ToggleHiding, hasSite);
         Add("Hidden on this site...  (Ctrl+Shift+U)", _browser.ToggleHiddenPanel, hasSite);
         Add("Reading mode  (Ctrl+Shift+R)", _browser.ToggleReader, hasSite);
+
+        // Phase 4: an item only while its feature is on.
+        var x = _browser.Extras;
+        if (x.Dusk) Add(_browser.IsActiveDark ? "Lighten this site  (Ctrl+Shift+D)" : "Darken this site  (Ctrl+Shift+D)", () => _browser.ToggleDusk(), hasSite);
+        if (x.SiteStyles) Add("Edit site style…", () => _browser.EditSiteStyle(), hasSite);
+        if (x.FloatVideo) Add("Float video  (Ctrl+Shift+P)", () => _ = _browser.ToggleFloatAsync(), hasSite);
+        if (x.Capture)
+        {
+            Add("Capture visible page", () => _browser.RequestCapture(SearchWin.Capture.CaptureMode.Visible), hasSite);
+            Add("Capture whole page", () => _browser.RequestCapture(SearchWin.Capture.CaptureMode.WholePage), hasSite);
+            Add("Capture a region…", () => _browser.RequestCapture(SearchWin.Capture.CaptureMode.Region), hasSite);
+        }
+        if (x.SiteCard) Add("Site information…", _browser.RequestSiteCard, _browser.ActiveTab is not null);
         flyout.ShowAt((FrameworkElement)sender);
     }
 

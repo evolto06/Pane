@@ -52,6 +52,17 @@ public interface ITabHost : IDisposable
 
     /// <summary>Wipes the cookies and site data of the host's profile (the last private tab closing).</summary>
     void WipeSiteData() { }
+
+    // Phase 4.
+
+    /// <summary>Runs a script as if a key had just been pressed in the page (picture-in-picture needs that) and returns its result.</summary>
+    Task<string?> RunScriptWithGestureAsync(string script) => RunScriptAsync(script);
+
+    /// <summary>The page zoom: 1.0 is 100 percent.</summary>
+    double Zoom { get => 1.0; set { } }
+
+    /// <summary>A PNG of the whole page, or of a region of it (x, y, width, height in page pixels from its top left), or null.</summary>
+    Task<byte[]?> CapturePageAsync(bool wholePage, double[]? region = null) => Task.FromResult<byte[]?>(null);
 }
 
 public interface ITabHostFactory

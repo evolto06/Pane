@@ -126,6 +126,15 @@ public static class Commands
         new("history.downloads", "Downloads…", "History", new KeyCombo("j", Shift: true), b => b.ToggleDownloads(), "downloads"),
         new("history.clear", "Clear History", "History", null, b => { if (b.HistoryPageEnabled) b.ClearHistory(); }, "historyPage"),
 
+        // Phase 4: each does nothing until its feature is on.
+        new("view.float", "Float Video", "View", new KeyCombo("p", Shift: true), b => _ = b.ToggleFloatAsync(), "floatVideo"),
+        new("view.dusk", "Darken This Site", "View", new KeyCombo("d", Shift: true), b => b.ToggleDusk(), "dusk"),
+        new("view.siteStyle", "Edit Site Style…", "View", null, b => b.EditSiteStyle(), "siteStyles"),
+        new("view.capture", "Capture…", "View", null, b => b.RequestCapture(SearchWin.Capture.CaptureMode.Visible), "capture"),
+        new("view.captureWhole", "Capture Whole Page", "View", null, b => b.RequestCapture(SearchWin.Capture.CaptureMode.WholePage), "capture"),
+        new("view.captureRegion", "Capture Region…", "View", null, b => b.RequestCapture(SearchWin.Capture.CaptureMode.Region), "capture"),
+        new("view.siteCard", "Site Information", "View", null, b => b.RequestSiteCard(), "siteCard"),
+
         new("tabs.select1", "Select Tab 1", "Tabs", new KeyCombo("1"), b => b.SelectTabNumber(1)),
         new("tabs.select2", "Select Tab 2", "Tabs", new KeyCombo("2"), b => b.SelectTabNumber(2)),
         new("tabs.select3", "Select Tab 3", "Tabs", new KeyCombo("3"), b => b.SelectTabNumber(3)),

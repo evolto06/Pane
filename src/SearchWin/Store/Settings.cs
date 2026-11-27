@@ -69,6 +69,7 @@ public sealed class AppSettings
     public List<KeywordEntry> Keywords { get; set; } = [];
     public WindowBounds? Window { get; set; }
     public OrganizingSettings Organizing { get; set; } = new();
+    public ExtrasSettings Extras { get; set; } = new();
 
     /// <summary>The space that was in front when the app last closed (only read while Spaces is on).</summary>
     public Guid? ActiveSpace { get; set; }

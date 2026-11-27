@@ -2,6 +2,8 @@ using System.Text.Json;
 using SearchWin.Assets.Scripts;
 using SearchWin.Curtain;
 using SearchWin.Design;
+using SearchWin.Dusk;
+using SearchWin.SiteStyles;
 using SearchWin.Shell;
 using SearchWin.Shield;
 
@@ -59,6 +61,24 @@ public static class PageScripts
             .Replace(MarksMark, ScriptLoader.Load("curtain_marks.js"))
             .Replace("__MAP__", store.MapJson());
 
+    /// <summary>Darken this site: the sites that are dark, and the palette's two lightness levels.</summary>
+    public static string Dusk(DuskStore store) =>
+        ScriptLoader.Load("dusk.js")
+            .Replace("__HOSTS__", store.HostsJson())
+            .Replace("__LEVELS__", Palette.DuskLevelsJson());
+
+    /// <summary>Each site's own CSS, applied at document creation.</summary>
+    public static string SiteStyles(SiteStylesStore store) =>
+        ScriptLoader.Load("site_styles.js")
+            .Replace(SheetsMark, ScriptLoader.Load("page_sheets.js"))
+            .Replace("__MAP__", store.MapJson());
+
+    /// <summary>Sign-in field watching, only while Passwords is on.</summary>
+    public static string Forms(string nonce) => ScriptLoader.Load("forms.js").Replace("__NONCE__", nonce);
+
+    /// <summary>Picture-in-picture for the largest playing video (run by the host, with a user gesture).</summary>
+    public static string Float() => ScriptLoader.Load("float_video.js");
+
     /// <summary>reader.css with the palette in front of it.</summary>
     public static string ReaderSheet() =>
         ScriptLoader.Load("reader.css").Replace("__PALETTE__", Palette.ReaderCssVariables());
@@ -109,6 +129,7 @@ public sealed class PageScriptSet
     private readonly ScriptSlot _curtain = new();
     private readonly ScriptSlot _peek = new();
     private readonly ScriptSlot _keys = new();
+    private readonly Dictionary<string, ScriptSlot> _extra = [];
 
     public string Nonce { get; } = Guid.NewGuid().ToString("N");
 
@@ -121,18 +142,30 @@ public sealed class PageScriptSet
 
     /// <param name="features">Which Phase 3 features are on; the keys of the others are left to the page.</param>
     public async Task RefreshAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain, bool peek = false,
-        Func<string, bool>? features = null)
+        Func<string, bool>? features = null,
+        Func<string, IReadOnlyDictionary<string, string>>? extras = null)
     {
         await _keys.SetAsync(sink, PageScripts.Keys(Nonce, features));
         await _shield.SetAsync(sink, PageScripts.Shield(shield));
         await _curtain.SetAsync(sink, PageScripts.Curtain(curtain));
         await _peek.SetAsync(sink, peek ? PageScripts.Peek(Nonce) : "");
+
+        // Phase 4: darkening, site styles and sign-in watching. A slot whose feature is off holds an empty script.
+        if (extras is not null)
+        {
+            foreach (var (slot, script) in extras(Nonce))
+            {
+                if (!_extra.TryGetValue(slot, out var held)) _extra[slot] = held = new ScriptSlot();
+                await held.SetAsync(sink, script);
+            }
+        }
     }
 
     public async Task InstallAllAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain, bool peek = false,
-        Func<string, bool>? features = null)
+        Func<string, bool>? features = null,
+        Func<string, IReadOnlyDictionary<string, string>>? extras = null)
     {
         await InstallFixedAsync(sink);
-        await RefreshAsync(sink, shield, curtain, peek, features);
+        await RefreshAsync(sink, shield, curtain, peek, features, extras);
     }
 }

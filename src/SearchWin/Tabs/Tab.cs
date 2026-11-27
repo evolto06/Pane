@@ -64,6 +64,10 @@ public sealed partial class Tab : ObservableObject
     [ObservableProperty]
     private bool _hasWebView;
 
+    /// <summary>Windows this page asked for without a click and did not get (the last few); the note beside the title offers them.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<SearchWin.Popups.BlockedPopup> _blockedPopups = [];
+
     public Uri? PendingUrl { get; private set; }
     public string Draft { get; set; } = "";
     public Guid? OpenerId { get; set; }

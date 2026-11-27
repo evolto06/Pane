@@ -28,6 +28,9 @@ public sealed partial class Browser
                     Uri.TryCreate(pu.GetString(), UriKind.Absolute, out var peekUrl))
                     OpenPeek(peekUrl, tab);
                 break;
+            case "form":
+                HandleFormMessage(tab, root);
+                break;
             case "readerLook":
                 if (root.TryGetProperty("look", out var l) && l.ValueKind == JsonValueKind.String)
                     SetReaderLook(l.GetString() ?? "system");

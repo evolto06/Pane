@@ -10,6 +10,13 @@
     var state = null;
 
     function send(msg) { msg.type = "settings"; webview.postMessage(msg); }
+    // Buttons that start work in the host: the page asks for the state again a few times while it finishes.
+    var polls = 0;
+    function act(msg) {
+        send(msg);
+        polls = 6;
+    }
+    setInterval(function () { if (polls > 0) { polls--; send({ op: "get" }); } }, 1000);
     function el(tag, cls, text) {
         var n = document.createElement(tag);
         if (cls) n.className = cls;
@@ -54,8 +61,40 @@
         if (item.kind === "action") {
             var b = el("button", "", item.button || item.title);
             b.type = "button";
-            b.addEventListener("click", function () { send({ op: "action", id: item.id }); });
+            b.addEventListener("click", function () { act({ op: "action", id: item.id }); });
             return b;
+        }
+        if (item.kind === "list") {
+            // An add form (a text box, a choice when the host gives one, and a button), if the item has one.
+            var form = el("div", "add");
+            if (!item.button) return form;
+            var text = document.createElement("input");
+            text.type = "text";
+            text.placeholder = item.placeholder || "";
+            text.setAttribute("aria-label", item.title);
+            form.appendChild(text);
+            var choices = (state.choices || {})[item.id];
+            var pick = null;
+            if (choices && choices.length) {
+                pick = document.createElement("select");
+                pick.setAttribute("aria-label", "Space");
+                choices.forEach(function (c) {
+                    var o = document.createElement("option");
+                    o.value = c.value;
+                    o.textContent = c.title;
+                    pick.appendChild(o);
+                });
+                form.appendChild(pick);
+            }
+            var add = el("button", "", item.button);
+            add.type = "button";
+            add.addEventListener("click", function () {
+                if (!text.value.trim()) return;
+                act({ op: "action", id: item.id + ".add", value: { text: text.value, choice: pick ? pick.value : "" } });
+                text.value = "";
+            });
+            form.appendChild(add);
+            return form;
         }
         return document.createTextNode("");
     }
@@ -80,9 +119,35 @@
                 label.appendChild(el("div", "title", item.title));
                 var detail = item.id === "tabs.sleep" ? (state.sleepDetail || "") : (item.detail || "");
                 if (detail) label.appendChild(el("div", "detail", detail));
+                var notice = (state.notices || {})[item.id];
+                if (notice) label.appendChild(el("div", "detail", notice));
                 row.appendChild(label);
                 row.appendChild(control(item, state.values[item.id]));
                 card.appendChild(row);
+                if (item.kind === "list") {
+                    var rows = (state.lists || {})[item.id] || [];
+                    if (rows.length) {
+                        var ul = el("ul", "sites");
+                        rows.forEach(function (r) {
+                            var li = el("li");
+                            li.dataset.name = (r.title + " " + (r.detail || "")).toLowerCase();
+                            var who = el("div", "label");
+                            who.appendChild(el("div", "title", r.title));
+                            if (r.detail) who.appendChild(el("div", "detail", r.detail));
+                            li.appendChild(who);
+                            var buttons = el("div", "buttons");
+                            r.actions.forEach(function (a) {
+                                var btn = el("button", "", a.label);
+                                btn.type = "button";
+                                btn.addEventListener("click", function () { act({ op: "action", id: a.id, value: r.id }); });
+                                buttons.appendChild(btn);
+                            });
+                            li.appendChild(buttons);
+                            ul.appendChild(li);
+                        });
+                        card.appendChild(ul);
+                    }
+                }
             });
             if (s.id === "shield") {
                 var list = el("div", "row");

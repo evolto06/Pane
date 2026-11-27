@@ -195,6 +195,36 @@ public sealed class HistoryStore : IDisposable
             ScheduleSave();
     }
 
+    /// <summary>
+    /// A visit brought over from another browser. An address that is already here is left as it is (so
+    /// running an import twice changes nothing); a new one is added with the count and time it had. Returns
+    /// whether anything was added.
+    /// </summary>
+    public bool ImportVisit(Uri url, string title, DateTimeOffset last, int count, bool persist = true)
+    {
+        EnsureLoaded();
+        var added = false;
+        lock (_gate)
+        {
+            if (url.Scheme.ToLowerInvariant() is not ("http" or "https")) return false;
+            var clean = StripCredentials(url);
+            var key = Identity(clean);
+            if (!_visits.ContainsKey(key))
+            {
+                var visit = new VisitRecord
+                {
+                    Url = Address.Format(clean), Key = key, Title = title,
+                    Count = Math.Clamp(count, 1, MostVisits), Last = last
+                };
+                _visits[key] = visit;
+                if (_indexed) Remember(visit, clean);
+                added = true;
+            }
+        }
+        if (added && persist) ScheduleSave();
+        return added;
+    }
+
     private void RecordVisitLocked(Uri url, string title, DateTimeOffset? at)
     {
         var scheme = url.Scheme.ToLowerInvariant();

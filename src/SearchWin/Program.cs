@@ -19,6 +19,12 @@ public static class Program
             return 0;
         }
 
+        // An update that was downloaded and checked is installed now, at the start, never in the middle of a session.
+        if (SearchWin.Updater.UpdateLaunch.TryInstallPending())
+        {
+            return 0;
+        }
+
         var launchArg = SingleInstanceCoordinator.ExtractLaunchArgument(args);
         var initialUrl = launchArg == "--activate" ? null : launchArg;
 

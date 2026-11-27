@@ -26,6 +26,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
     public const int MaxClosedTabHistory = 20;
 
     private readonly ITabHostFactory _hostFactory;
+    private readonly string _storeRoot;
     private readonly SessionStore _sessionStore;
     private readonly PinsStore _pinsStore;
     private readonly SettingsStore _settingsStore;
@@ -131,6 +132,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
         _hostFactory = hostFactory;
         _networkHandler = networkHandler;
         var root = storeRoot ?? StorePaths.DefaultRootFolder();
+        _storeRoot = root;
         _settingsStore = new SettingsStore(root);
         _sessionStore = new SessionStore(root);
         _pinsStore = new PinsStore(root);
@@ -274,7 +276,9 @@ public sealed partial class Browser : ObservableObject, IDisposable
     /// </summary>
     public Tab? HandleNewWindowRequest(Tab opener, string uriString, bool isUserInitiated)
     {
-        if (!isUserInitiated)
+        // A page may open a window only for a click or a key just before. Refused, it is noted for the tab
+        // (with Blocked pop-ups on), or opened anyway for a site the person chose Always Allow for.
+        if (!isUserInitiated && !PopupAllowedWithoutGesture(opener, uriString))
             return null;
 
         var openerIndex = Tabs.IndexOf(opener);
@@ -558,6 +562,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
         tab.FailedAt = null;
         if (!tab.IsPrivate)
             _historyStore.RecordVisit(url, tab.Title);
+        OnPageCommittedForExtras(tab, url);
         RememberSession();
     }
 
@@ -1029,6 +1034,11 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void HandleEscape()
     {
+        if (CurrentOffer is not null)
+        {
+            DismissOffer();
+            return;
+        }
         if (IsPeekOpen)
         {
             ClosePeek();
@@ -1081,8 +1091,12 @@ public sealed partial class Browser : ObservableObject, IDisposable
             return;
 
         var url = Address.FileFrom(raw) ?? Address.Resolve(raw);
-        if (url is not null)
-            NewTab(url, foreground: true);
+        if (url is null) return;
+
+        // Send links to a space: a link from another app to a chosen site opens in the space chosen for it.
+        if (RouteForOutsideLink(url) is { } space)
+            SwitchSpace(space);
+        NewTab(url, foreground: true);
     }
 
     public void SaveWindowBounds(WindowBounds bounds)

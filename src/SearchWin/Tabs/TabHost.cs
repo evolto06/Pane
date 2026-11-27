@@ -85,6 +85,9 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
 
             // search:// is the app's own scheme (the Settings page), served from embedded assets.
             var options = new CoreWebView2EnvironmentOptions();
+            // Chrome extensions (Settings > Extensions): the profile can hold them only if the environment says so.
+            if (_browserAccessor().Extras.Extensions)
+                options.AreBrowserExtensionsEnabled = true;
             options.CustomSchemeRegistrations.Add(new CoreWebView2CustomSchemeRegistration(InternalPage.Scheme)
             {
                 TreatAsSecure = 1,
@@ -192,6 +195,8 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             _core.WebMessageReceived += OnWebMessageReceived;
             _core.IsDocumentPlayingAudioChanged += OnAudioChanged;
             _core.DownloadStarting += OnDownloadStarting;
+            _core.PermissionRequested += OnPermissionRequested;
+            _browser.OnProfileReady(_core.Profile.ProfileName, new SearchWin.Extensions.WebView2ExtensionRuntime(_core.Profile));
 
             // Shield: every request passes through here; a blocked one gets an empty 403.
             _core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -201,7 +206,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             // (Ctrl+P, Ctrl+R, Alt+Left, ...) are turned off to avoid running a command twice.
             _core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             ApplyColorScheme(_browser.Appearance);
-            await _scripts.InstallAllAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.GetOrganizing);
+            await _scripts.InstallAllAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.FeatureOn, _browser.BuildExtraScripts);
             if (_disposed) return;
 
             if (_queuedUrl is not null)
@@ -235,7 +240,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 
     private async Task RefreshScriptsSafeAsync()
     {
-        try { await _scripts.RefreshAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.GetOrganizing); }
+        try { await _scripts.RefreshAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.FeatureOn, _browser.BuildExtraScripts); }
         catch { }
     }
 
@@ -357,6 +362,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 
     private void OnDomContentLoaded(CoreWebView2 sender, CoreWebView2DOMContentLoadedEventArgs args)
     {
+        if (Math.Abs(_zoom - 1.0) > 0.001) Zoom = _zoom;
         // The woken page has something to show: its picture goes.
         _dispatcher.TryEnqueue(() =>
         {
@@ -421,8 +427,14 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
     {
         if (!args.IsUserInitiated)
         {
-            args.Handled = true;
-            return;
+            // No click or key just before it: refused, unless the site was set to Always Allow.
+            var asked = args.Uri ?? "";
+            var allow = _browser.HandleNewWindowRequestNoGesture(_tab, asked);
+            if (!allow)
+            {
+                args.Handled = true;
+                return;
+            }
         }
 
         var deferral = args.GetDeferral();
@@ -443,6 +455,35 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
                 }
                 // Refused (a web page opening search://) or made: either way no stray window.
                 args.Handled = true;
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        });
+    }
+
+    private void OnPermissionRequested(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
+    {
+        SearchWin.Permissions.PermissionKind? kind = args.PermissionKind switch
+        {
+            CoreWebView2PermissionKind.Camera => SearchWin.Permissions.PermissionKind.Camera,
+            CoreWebView2PermissionKind.Microphone => SearchWin.Permissions.PermissionKind.Microphone,
+            CoreWebView2PermissionKind.Geolocation => SearchWin.Permissions.PermissionKind.Location,
+            CoreWebView2PermissionKind.Notifications => SearchWin.Permissions.PermissionKind.Notifications,
+            _ => null
+        };
+        if (kind is null || !_browser.Extras.SiteCard || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var origin)) return;
+
+        // One question per site and kind; the answer is kept and applied without asking again.
+        var deferral = args.GetDeferral();
+        _dispatcher.TryEnqueue(async () =>
+        {
+            try
+            {
+                var allowed = await _browser.DecidePermissionAsync(_tab, origin, kind.Value);
+                if (allowed is { } yes)
+                    args.State = yes ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             }
             finally
             {
@@ -656,6 +697,76 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
         if (_core is null || _disposed) return;
         try { if (_core.IsSuspended) _core.Resume(); }
         catch { }
+    }
+
+    /// <summary>Runs a script as if the person had just pressed a key: DevTools Runtime.evaluate with userGesture.</summary>
+    public async Task<string?> RunScriptWithGestureAsync(string script)
+    {
+        if (_core is null || _disposed) return null;
+        try
+        {
+            var parameters = JsonSerializer.Serialize(new { expression = script, userGesture = true, awaitPromise = true, returnByValue = true });
+            var json = await _core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters);
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("value", out var v) ? v.ToString() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Page zoom by CSS zoom on the root element (the XAML WebView2 does not expose the controller's ZoomFactor),
+    /// applied again to each new document of the page.
+    /// </summary>
+    public double Zoom
+    {
+        get => _zoom;
+        set
+        {
+            _zoom = value;
+            _ = RunScriptAsync($"document.documentElement.style.zoom = '{_zoom.ToString(System.Globalization.CultureInfo.InvariantCulture)}'");
+        }
+    }
+
+    private double _zoom = 1.0;
+
+    /// <summary>Page.captureScreenshot: the whole page beyond the window (captureBeyondViewport), or a clip of it.</summary>
+    public async Task<byte[]?> CapturePageAsync(bool wholePage, double[]? region = null)
+    {
+        if (_core is null || _disposed) return null;
+        try
+        {
+            object parameters;
+            if (wholePage)
+            {
+                parameters = new { format = "png", captureBeyondViewport = true, fromSurface = true };
+            }
+            else if (region is { Length: 4 })
+            {
+                var scroll = await RunScriptAsync("[window.scrollX, window.scrollY]");
+                using var pos = JsonDocument.Parse(scroll ?? "[0,0]");
+                var sx = pos.RootElement[0].GetDouble();
+                var sy = pos.RootElement[1].GetDouble();
+                parameters = new
+                {
+                    format = "png", fromSurface = true, captureBeyondViewport = true,
+                    clip = new { x = region[0] + sx, y = region[1] + sy, width = region[2], height = region[3], scale = 1 }
+                };
+            }
+            else
+            {
+                return null;
+            }
+            var json = await _core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", JsonSerializer.Serialize(parameters));
+            using var doc = JsonDocument.Parse(json);
+            return Convert.FromBase64String(doc.RootElement.GetProperty("data").GetString() ?? "");
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public async Task<byte[]?> CapturePreviewAsync()
