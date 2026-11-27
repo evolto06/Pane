@@ -30,13 +30,14 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
 - `src/SearchWin/` — WinUI 3 unpackaged application
   - `Design/` — `Palette.cs` (only place colors/themes live), `Metrics.cs`, `Motion.cs`
   - `Omnibox/` — `Address.cs`, `Engine.cs`, `Keyword.cs`, `InternalPage.cs`
-  - `Store/` — Atomic JSON persistence (`settings.json`, `session.json`, `pins.json`, `history.json`) and `DefaultBrowser.cs`
-  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle)
+  - `Store/` — Atomic JSON persistence (`settings.json`, `session.json`, `pins.json`, `history.json`, `spaces.json`, `bookmarks.json`, `pin-folders.json`) and `DefaultBrowser.cs`
+  - `Downloads/` — the downloads list (`DownloadsManager.cs`, `DownloadItem.cs`)
+  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle), `TabGroup.cs`, `TabSplit.cs`, `ProfilePolicy.cs`
   - `Shell/` — `Browser.cs`, `Commands.cs`, `SingleInstance.cs`, `MainWindow.xaml(.cs)`
   - `Shield/` — ad and tracker blocking (`Lists.cs`, `ShieldMatcher.cs`, `ShieldPolicy.cs`)
   - `Curtain/` — Hide Elements (`Veil.cs`, `CurtainStore.cs`, `hidden.json`)
   - `Assets/Scripts/` — Embedded JS and CSS injected into pages (find, shortcut bridge, Shield, Hide Elements picker, Reader, dirty/media state)
-  - `Assets/Pages/` — the `search://settings` page
-- `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1 and Phase 2 `[auto]` acceptance criteria
+  - `Assets/Pages/` — the `search://settings`, `search://history` and `search://bookmarks` pages
+- `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1, Phase 2 and Phase 3 `[auto]` acceptance criteria
 - `phases/` — Phase specifications
 - `docs/` — Manual verification checklists
