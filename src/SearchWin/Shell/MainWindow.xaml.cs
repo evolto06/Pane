@@ -1,0 +1,1005 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using SearchWin.Design;
+using SearchWin.Omnibox;
+using SearchWin.Store;
+using SearchWin.Tabs;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.System;
+using Windows.UI.Core;
+using Windows.UI.ViewManagement;
+using WinRT.Interop;
+
+namespace SearchWin.Shell;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly Browser _browser;
+    private readonly WebView2TabHostFactory _hostFactory;
+    private readonly UISettings _uiSettings = new();
+    private AppWindow? _appWindow;
+    private bool _isDraggingSplitter;
+    private double _dragStartX;
+    private double _dragStartWidth;
+    private bool _syncingSelection;
+    private bool _syncingOmniboxText;
+    private bool _syncingSettingsUi;
+    private int _lastFocusRequest = -1;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _boundsTimer;
+
+    public MainWindow(string? initialUrl = null)
+    {
+        InitializeComponent();
+
+        ExtendsContentIntoTitleBar = true;
+        SystemBackdrop = new MicaBackdrop();
+        SetTitleBar(TitleBarDragArea);
+
+        _hostFactory = new WebView2TabHostFactory(() => _browser!, WebViewHostContainer, DispatcherQueue);
+        _browser = new Browser(_hostFactory);
+        _browser.UiPost = action => DispatcherQueue.TryEnqueue(() => action());
+        _boundsTimer = DispatcherQueue.CreateTimer();
+        _boundsTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _boundsTimer.IsRepeating = false;
+        _boundsTimer.Tick += (_, _) => SaveCurrentBounds();
+
+        WireBrowserEvents();
+        InitWindowBounds();
+        ApplyTheme();
+
+        _uiSettings.ColorValuesChanged += (_, _) =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_browser.Appearance == AppearanceMode.System)
+                    ApplyTheme();
+            });
+        };
+
+        _browser.RestoreSession();
+        if (!string.IsNullOrWhiteSpace(initialUrl))
+        {
+            _browser.HandleExternalUrl(initialUrl);
+        }
+
+        RefreshLayout();
+        RefreshTabs();
+        RefreshOmnibox();
+        RefreshSettingsUi();
+
+        Closed += OnWindowClosed;
+    }
+
+    public void HandleExternalActivation(string rawUrl)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _browser.HandleExternalUrl(rawUrl);
+            Activate();
+        });
+    }
+
+    private void WireBrowserEvents()
+    {
+        _browser.Tabs.CollectionChanged += OnTabsCollectionChanged;
+        _browser.PropertyChanged += OnBrowserPropertyChanged;
+        _browser.Offers.CollectionChanged += (_, _) => RefreshSuggestions();
+        _browser.CopyTextRequested += text =>
+        {
+            var pkg = new DataPackage();
+            pkg.SetText(text);
+            Clipboard.SetContent(pkg);
+        };
+        _browser.PasteTextRequested += () =>
+        {
+            var view = Clipboard.GetContent();
+            if (!view.Contains(StandardDataFormats.Text)) return null;
+            return view.GetTextAsync().AsTask().GetAwaiter().GetResult();
+        };
+        _browser.RequestCloseWindow += Close;
+        _browser.AppearanceChanged += ApplyTheme;
+        _browser.FindFocusRequested += () =>
+        {
+            FindInputBox.Focus(FocusState.Programmatic);
+            FindInputBox.SelectAll();
+        };
+    }
+
+    private void InitWindowBounds()
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        _appWindow = AppWindow.GetFromWindowId(windowId);
+
+        var saved = _browser.Settings.Window;
+        if (saved is not null && saved.Width >= 400 && saved.Height >= 300)
+        {
+            var rect = new RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
+            if (IsRectOnAnyDisplay(rect))
+            {
+                _appWindow.MoveAndResize(rect);
+            }
+            else
+            {
+                CenterOnPrimary(saved.Width, saved.Height);
+            }
+
+            if (saved.IsMaximized && _appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.Maximize();
+            }
+        }
+        else
+        {
+            CenterOnPrimary(1280, 820);
+        }
+
+        _appWindow.Changed += (_, args) =>
+        {
+            if (args.DidPositionChange || args.DidSizeChange)
+            {
+                _boundsTimer.Stop();
+                _boundsTimer.Start();
+            }
+        };
+    }
+
+    private void CenterOnPrimary(int width, int height)
+    {
+        if (_appWindow is null) return;
+        var area = DisplayArea.Primary.WorkArea;
+        var w = Math.Min(width, area.Width);
+        var h = Math.Min(height, area.Height);
+        var x = area.X + (area.Width - w) / 2;
+        var y = area.Y + (area.Height - h) / 2;
+        _appWindow.MoveAndResize(new RectInt32(x, y, w, h));
+    }
+
+    private static bool IsRectOnAnyDisplay(RectInt32 rect)
+    {
+        var displays = DisplayArea.FindAll();
+        foreach (var display in displays)
+        {
+            var area = display.WorkArea;
+            var overlaps = rect.X < area.X + area.Width &&
+                           rect.X + rect.Width > area.X &&
+                           rect.Y < area.Y + area.Height &&
+                           rect.Y + rect.Height > area.Y;
+            if (overlaps) return true;
+        }
+        return false;
+    }
+
+    private void SaveCurrentBounds()
+    {
+        if (_appWindow is null) return;
+        var isMax = _appWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Maximized;
+        var pos = _appWindow.Position;
+        var size = _appWindow.Size;
+        var existing = _browser.Settings.Window ?? new WindowBounds();
+
+        _browser.SaveWindowBounds(new WindowBounds
+        {
+            X = isMax ? existing.X : pos.X,
+            Y = isMax ? existing.Y : pos.Y,
+            Width = isMax ? existing.Width : size.Width,
+            Height = isMax ? existing.Height : size.Height,
+            IsMaximized = isMax
+        });
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _boundsTimer.Stop();
+        SaveCurrentBounds();
+        _browser.Dispose();
+    }
+
+    private void ApplyTheme()
+    {
+        Palette.ApplyResources(Application.Current.Resources, _browser.Appearance);
+        RootGrid.RequestedTheme = Palette.ResolveElementTheme(_browser.Appearance);
+        RefreshTabs();
+        RefreshSuggestions();
+    }
+
+    private void OnTabsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.NewItems is not null)
+        {
+            foreach (Tab t in e.NewItems)
+                t.PropertyChanged += OnTabPropertyChanged;
+        }
+        if (e.OldItems is not null)
+        {
+            foreach (Tab t in e.OldItems)
+                t.PropertyChanged -= OnTabPropertyChanged;
+        }
+        RefreshTabs();
+    }
+
+    private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is Tab tab && tab.Id == _browser.ActiveTabId)
+        {
+            UpdateActiveWebViewState();
+        }
+        if (e.PropertyName is nameof(Tab.Label) or nameof(Tab.Title) or nameof(Tab.Favicon) or nameof(Tab.IsPinned) or nameof(Tab.PinLetter) or nameof(Tab.Monogram))
+        {
+            RefreshTabs();
+        }
+    }
+
+    private void OnBrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(Browser.ActiveTab):
+            case nameof(Browser.ActiveTabId):
+                UpdateActiveWebViewState();
+                RefreshTabs();
+                break;
+            case nameof(Browser.IsSidebar):
+            case nameof(Browser.ColumnWidth):
+            case nameof(Browser.IsFolded):
+                RefreshLayout();
+                RefreshTabs();
+                break;
+            case nameof(Browser.IsOmniboxOpen):
+            case nameof(Browser.IsFieldVisible):
+            case nameof(Browser.IsSwitcherMode):
+            case nameof(Browser.TypedText):
+            case nameof(Browser.PickedIndex):
+            case nameof(Browser.FocusRequest):
+            case nameof(Browser.Refusals):
+                RefreshOmnibox();
+                break;
+            case nameof(Browser.IsFindOpen):
+            case nameof(Browser.FindStatus):
+                RefreshFindBar();
+                break;
+            case nameof(Browser.IsSettingsOpen):
+                SettingsOverlay.Visibility = _browser.IsSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
+                if (_browser.IsSettingsOpen) RefreshSettingsUi();
+                break;
+        }
+    }
+
+    private void UpdateActiveWebViewState()
+    {
+        foreach (var tab in _browser.Tabs)
+        {
+            if (tab.Host is WebView2TabHost host)
+                host.SetVisible(tab.Id == _browser.ActiveTabId);
+        }
+
+        var active = _browser.ActiveTab;
+        LoadingBar.Visibility = active?.IsLoading == true ? Visibility.Visible : Visibility.Collapsed;
+
+        if (active?.FailureMessage is { } msg)
+        {
+            ErrorOverlay.Visibility = Visibility.Visible;
+            ErrorAddressText.Text = active.FailedAt is { } u ? Address.Format(u) : "";
+            ErrorDetailText.Text = msg;
+        }
+        else
+        {
+            ErrorOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RefreshLayout()
+    {
+        if (_browser.IsSidebar)
+        {
+            TopStripContainer.Visibility = Visibility.Collapsed;
+            TitleBarRow.Height = new GridLength(30);
+            PageCard.CornerRadius = new CornerRadius(Metrics.CardCornerRadius);
+            PageCard.Margin = new Thickness(0, 0, Metrics.CardPadding, Metrics.CardPadding);
+
+            if (_browser.IsFolded)
+            {
+                SidebarContainer.Visibility = Visibility.Collapsed;
+                ColumnSplitter.Visibility = Visibility.Collapsed;
+                SidebarColumnDef.Width = new GridLength(0);
+                SplitterColumnDef.Width = new GridLength(0);
+                FoldRevealSensor.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SidebarContainer.Visibility = Visibility.Visible;
+                ColumnSplitter.Visibility = Visibility.Visible;
+                SidebarColumnDef.Width = new GridLength(_browser.ColumnWidth);
+                SplitterColumnDef.Width = new GridLength(6);
+                FoldRevealSensor.Visibility = Visibility.Collapsed;
+                FloatingSidebarOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            TopStripContainer.Visibility = Visibility.Visible;
+            TitleBarRow.Height = new GridLength(Metrics.TopStripHeight);
+            SidebarContainer.Visibility = Visibility.Collapsed;
+            ColumnSplitter.Visibility = Visibility.Collapsed;
+            SidebarColumnDef.Width = new GridLength(0);
+            SplitterColumnDef.Width = new GridLength(0);
+            FoldRevealSensor.Visibility = Visibility.Collapsed;
+            FloatingSidebarOverlay.Visibility = Visibility.Collapsed;
+            PageCard.CornerRadius = new CornerRadius(0);
+            PageCard.Margin = new Thickness(0);
+        }
+    }
+
+    private void RefreshTabs()
+    {
+        var pinned = _browser.Tabs.Where(t => t.IsPinned).ToList();
+        var loose = _browser.Tabs.Where(t => !t.IsPinned).ToList();
+
+        // Pinned squares
+        PinnedWrapGrid.Children.Clear();
+        PinnedPanelHost.Visibility = pinned.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var pin in pinned)
+        {
+            PinnedWrapGrid.Children.Add(BuildPinSquare(pin));
+        }
+
+        // Sidebar tab rows
+        _syncingSelection = true;
+        try
+        {
+            SidebarTabsList.ItemsSource = loose.Select(BuildTabRow).ToList();
+            var activeIdx = loose.FindIndex(t => t.Id == _browser.ActiveTabId);
+            SidebarTabsList.SelectedIndex = activeIdx;
+
+            FloatingTabsList.ItemsSource = loose.Select(BuildTabRow).ToList();
+            FloatingTabsList.SelectedIndex = activeIdx;
+        }
+        finally
+        {
+            _syncingSelection = false;
+        }
+
+        // Top strip items when in top-strip mode
+        if (!_browser.IsSidebar)
+        {
+            TopStripTabsPanel.Children.Clear();
+            foreach (var tab in _browser.Tabs)
+            {
+                TopStripTabsPanel.Children.Add(BuildTopStripTab(tab));
+            }
+        }
+    }
+
+    private FrameworkElement BuildPinSquare(Tab pin)
+    {
+        var selected = pin.Id == _browser.ActiveTabId;
+        var bg = Application.Current.Resources[selected ? "PaletteWashBrush" : "PaletteHoverBrush"] as Brush;
+        var border = new Border
+        {
+            Width = Metrics.PinSquareSize,
+            Height = Metrics.PinSquareSize,
+            CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(2),
+            Background = bg,
+            Tag = pin,
+            Child = BuildTabGlyph(pin, 16)
+        };
+        ToolTipService.SetToolTip(border, pin.Label);
+
+        border.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(border).Properties.IsMiddleButtonPressed)
+            {
+                _browser.CloseTab(pin);
+                e.Handled = true;
+                return;
+            }
+            _browser.Select(pin);
+        };
+        border.DoubleTapped += (_, _) => _browser.GoHome(pin);
+        border.ContextFlyout = BuildTabMenu(pin);
+        AttachReorder(border, pin);
+        return border;
+    }
+
+    private FrameworkElement BuildTabRow(Tab tab)
+    {
+        var selected = tab.Id == _browser.ActiveTabId;
+        var rowBg = selected
+            ? Application.Current.Resources["PaletteWashBrush"] as Brush
+            : Application.Current.Resources["PaletteTransparentBrush"] as Brush;
+        var inkBrush = Application.Current.Resources[selected ? "PaletteInkBrush" : "PaletteMutedBrush"] as Brush;
+
+        var grid = new Grid
+        {
+            Padding = new Thickness(8, 6, 6, 6),
+            Background = rowBg,
+            CornerRadius = new CornerRadius(8),
+            Tag = tab
+        };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var glyph = BuildTabGlyph(tab, 14);
+        glyph.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(glyph, 0);
+        grid.Children.Add(glyph);
+
+        var title = new TextBlock
+        {
+            Text = tab.Label,
+            FontSize = 13,
+            Foreground = inkBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(title, 1);
+        grid.Children.Add(title);
+
+        var closeBtn = new Button
+        {
+            Content = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontSize = 10,
+                Foreground = Application.Current.Resources["PaletteMutedBrush"] as Brush
+            },
+            Padding = new Thickness(4),
+            Background = Application.Current.Resources["PaletteTransparentBrush"] as Brush,
+            BorderThickness = new Thickness(0),
+            Opacity = 0
+        };
+        closeBtn.Click += (_, _) => _browser.CloseTab(tab);
+        Grid.SetColumn(closeBtn, 2);
+        grid.Children.Add(closeBtn);
+
+        grid.PointerEntered += (_, _) =>
+        {
+            if (tab.Id != _browser.ActiveTabId)
+                grid.Background = Application.Current.Resources["PaletteHoverBrush"] as Brush;
+            closeBtn.Opacity = 1;
+        };
+        grid.PointerExited += (_, _) =>
+        {
+            grid.Background = tab.Id == _browser.ActiveTabId
+                ? Application.Current.Resources["PaletteWashBrush"] as Brush
+                : Application.Current.Resources["PaletteTransparentBrush"] as Brush;
+            closeBtn.Opacity = 0;
+        };
+        grid.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(grid).Properties.IsMiddleButtonPressed)
+            {
+                _browser.CloseTab(tab);
+                e.Handled = true;
+            }
+        };
+        grid.ContextFlyout = BuildTabMenu(tab);
+        return grid;
+    }
+
+    private FrameworkElement BuildTopStripTab(Tab tab)
+    {
+        var selected = tab.Id == _browser.ActiveTabId;
+        var bg = Application.Current.Resources[selected ? "PaletteWashBrush" : "PaletteTransparentBrush"] as Brush;
+        var fg = Application.Current.Resources[selected ? "PaletteInkBrush" : "PaletteMutedBrush"] as Brush;
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(BuildTabGlyph(tab, 14));
+        if (!tab.IsPinned)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = tab.Label,
+                FontSize = 12,
+                Foreground = fg,
+                MaxWidth = 140,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        var border = new Border
+        {
+            Padding = new Thickness(8, 4, 8, 4),
+            CornerRadius = new CornerRadius(7),
+            Background = bg,
+            Child = panel
+        };
+        border.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(border).Properties.IsMiddleButtonPressed)
+            {
+                _browser.CloseTab(tab);
+                e.Handled = true;
+                return;
+            }
+            _browser.Select(tab);
+        };
+        border.DoubleTapped += (_, _) => { if (tab.IsPinned) _browser.GoHome(tab); };
+        border.ContextFlyout = BuildTabMenu(tab);
+        AttachReorder(border, tab);
+        return border;
+    }
+
+    /// <summary>
+    /// Drag a pin square or a top-strip tab onto another one of the same kind to reorder it.
+    /// (The side column's ListView reorders by itself.)
+    /// </summary>
+    private void AttachReorder(UIElement element, Tab tab)
+    {
+        element.CanDrag = true;
+        element.AllowDrop = true;
+        element.DragStarting += (_, e) =>
+        {
+            e.Data.SetText(tab.Id.ToString());
+            e.Data.RequestedOperation = DataPackageOperation.Move;
+        };
+        element.DragOver += (_, e) => e.AcceptedOperation = DataPackageOperation.Move;
+        element.Drop += async (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.Text)) return;
+            var text = await e.DataView.GetTextAsync();
+            if (!Guid.TryParse(text, out var draggedId)) return;
+            var from = _browser.Tabs.ToList().FindIndex(t => t.Id == draggedId);
+            var to = _browser.Tabs.IndexOf(tab);
+            _browser.MoveTab(from, to);
+        };
+    }
+
+    private static FrameworkElement BuildTabGlyph(Tab tab, double size)
+    {
+        if (!string.IsNullOrWhiteSpace(tab.Favicon) &&
+            Uri.TryCreate(tab.Favicon, UriKind.Absolute, out var iconUri) &&
+            iconUri.Scheme is "http" or "https" or "file")
+        {
+            return new Image
+            {
+                Width = size,
+                Height = size,
+                Source = new BitmapImage(iconUri),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(3),
+            Background = Application.Current.Resources["PaletteHairlineBrush"] as Brush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = tab.IsPinned ? (tab.PinLetter ?? tab.Monogram) : tab.Monogram,
+                FontSize = Math.Max(9, size - 4),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = Application.Current.Resources["PaletteInkBrush"] as Brush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
+
+    private MenuFlyout BuildTabMenu(Tab tab)
+    {
+        var menu = new MenuFlyout();
+
+        var pinItem = new MenuFlyoutItem { Text = tab.IsPinned ? "Unpin Tab" : "Pin Tab" };
+        pinItem.Click += (_, _) =>
+        {
+            if (tab.IsPinned) _browser.UnpinTab(tab);
+            else _browser.PinTab(tab);
+        };
+        menu.Items.Add(pinItem);
+
+        if (tab.IsPinned)
+        {
+            var homeItem = new MenuFlyoutItem { Text = "Go Home" };
+            homeItem.Click += (_, _) => _browser.GoHome(tab);
+            menu.Items.Add(homeItem);
+        }
+
+        var dupItem = new MenuFlyoutItem { Text = "Duplicate Tab" };
+        dupItem.Click += (_, _) =>
+        {
+            var url = tab.Url ?? tab.PendingUrl;
+            if (url is not null) _browser.NewTab(url, foreground: true);
+        };
+        menu.Items.Add(dupItem);
+
+        var closeItem = new MenuFlyoutItem { Text = tab.IsPinned ? "Return to Home" : "Close Tab" };
+        closeItem.Click += (_, _) => _browser.CloseTab(tab);
+        menu.Items.Add(closeItem);
+
+        return menu;
+    }
+
+    private void OnSidebarSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSelection) return;
+        if (SidebarTabsList.SelectedItem is FrameworkElement el && el.Tag is Tab tab)
+            _browser.Select(tab);
+    }
+
+    private void OnFloatingSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSelection) return;
+        if (FloatingTabsList.SelectedItem is FrameworkElement el && el.Tag is Tab tab)
+        {
+            _browser.Select(tab);
+            FloatingSidebarOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSidebarTabsReordered(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (sender.ItemsSource is not IEnumerable<object> items) return;
+        var reordered = items.OfType<FrameworkElement>().Select(el => el.Tag).OfType<Tab>().ToList();
+        var pinned = _browser.Tabs.Where(t => t.IsPinned).ToList();
+        var merged = pinned.Concat(reordered).ToList();
+        if (merged.Count == _browser.Tabs.Count)
+        {
+            for (var i = 0; i < merged.Count; i++)
+            {
+                var currentIdx = _browser.Tabs.IndexOf(merged[i]);
+                if (currentIdx >= 0 && currentIdx != i)
+                    _browser.Tabs.Move(currentIdx, i);
+            }
+            _browser.RememberSession();
+        }
+    }
+
+    private void RefreshOmnibox()
+    {
+        OmniboxOverlay.Visibility = _browser.IsFieldVisible ? Visibility.Visible : Visibility.Collapsed;
+        OmniboxScrim.Visibility = _browser.ActiveTab is { IsBlank: false } ? Visibility.Visible : Visibility.Collapsed;
+        OmniboxInput.PlaceholderText = _browser.IsSwitcherMode ? "Switch to an open tab" : "Enter a web address";
+        OmniboxModeIcon.Glyph = _browser.IsSwitcherMode ? "\uE8FD" : "\uE721";
+
+        if (_syncingOmniboxText == false && OmniboxInput.Text != _browser.TypedText)
+        {
+            _syncingOmniboxText = true;
+            OmniboxInput.Text = _browser.TypedText;
+            _syncingOmniboxText = false;
+        }
+
+        if (_browser.FocusRequest != _lastFocusRequest)
+        {
+            _lastFocusRequest = _browser.FocusRequest;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                OmniboxInput.Focus(FocusState.Programmatic);
+                OmniboxInput.SelectAll();
+            });
+        }
+
+        RefreshSuggestions();
+    }
+
+    private void RefreshSuggestions()
+    {
+        if (!_browser.IsFieldVisible || _browser.Offers.Count == 0)
+        {
+            SuggestionsFrame.Visibility = Visibility.Collapsed;
+            SuggestionsList.ItemsSource = null;
+            return;
+        }
+
+        SuggestionsFrame.Visibility = Visibility.Visible;
+        var rows = new List<FrameworkElement>();
+        for (var i = 0; i < _browser.Offers.Count; i++)
+        {
+            var offer = _browser.Offers[i];
+            var picked = _browser.PickedIndex == i;
+            var grid = new Grid
+            {
+                Padding = new Thickness(12, 8, 12, 8),
+                CornerRadius = new CornerRadius(8),
+                Background = Application.Current.Resources[picked ? "PaletteWashBrush" : "PaletteTransparentBrush"] as Brush,
+                Tag = offer
+            };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            left.Children.Add(new TextBlock
+            {
+                Text = offer.Kind == SuggestionKind.Search ? offer.Key : Address.WithoutWWW(offer.Key),
+                FontSize = 13,
+                Foreground = Application.Current.Resources["PaletteInkBrush"] as Brush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrEmpty(offer.Title))
+            {
+                left.Children.Add(new TextBlock
+                {
+                    Text = offer.Title,
+                    FontSize = 12,
+                    Foreground = Application.Current.Resources["PaletteMutedBrush"] as Brush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            if (offer.Kind == SuggestionKind.Open)
+            {
+                var badge = new TextBlock
+                {
+                    Text = "Open tab",
+                    FontSize = 11,
+                    Foreground = Application.Current.Resources["PaletteMutedBrush"] as Brush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(badge, 1);
+                grid.Children.Add(badge);
+            }
+
+            rows.Add(grid);
+        }
+
+        SuggestionsList.ItemsSource = rows;
+        SuggestionsList.SelectedIndex = _browser.PickedIndex ?? -1;
+    }
+
+    private void RefreshFindBar()
+    {
+        FindBarOverlay.Visibility = _browser.IsFindOpen ? Visibility.Visible : Visibility.Collapsed;
+        FindCountText.Text = _browser.FindStatus;
+    }
+
+    private void RefreshSettingsUi()
+    {
+        _syncingSettingsUi = true;
+        try
+        {
+            SelectComboTag(AppearanceCombo, _browser.Appearance.ToString());
+            SelectComboTag(LayoutCombo, _browser.IsSidebar ? "Sidebar" : "Top");
+            SelectComboTag(EngineCombo, _browser.Settings.Engine.ToString());
+            CustomEngineBox.Text = _browser.Settings.CustomEngine;
+            CustomEngineBox.Visibility = _browser.Settings.Engine == SearchEngine.Custom
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        finally
+        {
+            _syncingSettingsUi = false;
+        }
+    }
+
+    private static void SelectComboTag(ComboBox combo, string tag)
+    {
+        for (var i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), tag, StringComparison.Ordinal))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
+    // Input & Event Handlers
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = IsKeyDown(VirtualKey.Control);
+        var shift = IsKeyDown(VirtualKey.Shift);
+        var alt = IsKeyDown(VirtualKey.Menu);
+
+        if (alt && !ctrl && !shift && e.Key is VirtualKey.Left or VirtualKey.Right)
+        {
+            if (e.Key == VirtualKey.Left) _browser.Back();
+            else _browser.Forward();
+            e.Handled = true;
+            return;
+        }
+
+        if (KeyInput.TryToKeyCombo(e.Key, ctrl, shift, alt, out var combo))
+        {
+            var cmd = Commands.Match(combo);
+            if (cmd is not null)
+            {
+                cmd.Execute(_browser);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(RootGrid).Properties;
+        if (props.IsXButton1Pressed)
+        {
+            _browser.Back();
+            e.Handled = true;
+        }
+        else if (props.IsXButton2Pressed)
+        {
+            _browser.Forward();
+            e.Handled = true;
+        }
+    }
+
+    private static bool IsKeyDown(VirtualKey key) => KeyInput.IsDown(key);
+
+    private void OnOmniboxTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingOmniboxText) return;
+        _syncingOmniboxText = true;
+        _browser.UpdateTypedText(OmniboxInput.Text);
+        _syncingOmniboxText = false;
+    }
+
+    private void OnOmniboxPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Enter:
+                _browser.SubmitOmnibox();
+                e.Handled = true;
+                break;
+            case VirtualKey.Escape:
+                _browser.DismissOmnibox();
+                e.Handled = true;
+                break;
+            case VirtualKey.Down:
+                _browser.WalkSuggestion(1);
+                e.Handled = true;
+                break;
+            case VirtualKey.Up:
+                _browser.WalkSuggestion(-1);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnSuggestionItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is FrameworkElement el && el.Tag is Suggestion suggestion)
+            _browser.TakeSuggestion(suggestion);
+    }
+
+    private void OnOmniboxScrimPressed(object sender, PointerRoutedEventArgs e) => _browser.DismissOmnibox();
+
+    private async void OnFindTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _browser.FindQuery = FindInputBox.Text;
+        await _browser.StepFindAsync(forward: true, isNewQuery: true);
+    }
+
+    private async void OnFindKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            var shift = IsKeyDown(VirtualKey.Shift);
+            await _browser.StepFindAsync(forward: !shift, isNewQuery: false);
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            _browser.CloseFind();
+            e.Handled = true;
+        }
+    }
+
+    private async void OnFindNextClick(object sender, RoutedEventArgs e) => await _browser.StepFindAsync(forward: true);
+    private async void OnFindPrevClick(object sender, RoutedEventArgs e) => await _browser.StepFindAsync(forward: false);
+    private void OnFindCloseClick(object sender, RoutedEventArgs e) => _browser.CloseFind();
+
+    // Splitter resize (180-400 px)
+    private void OnSplitterPointerEntered(object sender, PointerRoutedEventArgs e) =>
+        ColumnSplitter.ShowResizeCursor(true);
+
+    private void OnSplitterPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDraggingSplitter) ColumnSplitter.ShowResizeCursor(false);
+    }
+
+    private void OnSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _isDraggingSplitter = true;
+        _dragStartX = e.GetCurrentPoint(RootGrid).Position.X;
+        _dragStartWidth = _browser.ColumnWidth;
+        ColumnSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDraggingSplitter) return;
+        var currentX = e.GetCurrentPoint(RootGrid).Position.X;
+        var next = _dragStartWidth + (currentX - _dragStartX);
+        _browser.SetColumnWidth(next, persist: false);
+    }
+
+    private void OnSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDraggingSplitter) return;
+        _isDraggingSplitter = false;
+        ColumnSplitter.ReleasePointerCapture(e.Pointer);
+        ColumnSplitter.ShowResizeCursor(false);
+        _browser.SetColumnWidth(_browser.ColumnWidth, persist: true);
+    }
+
+    private void OnFoldSensorPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (_browser.IsFolded && _browser.IsSidebar)
+            FloatingSidebarOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void OnFloatingSidebarPointerExited(object sender, PointerRoutedEventArgs e) =>
+        FloatingSidebarOverlay.Visibility = Visibility.Collapsed;
+
+    // Button click handlers
+    private void OnBackClick(object sender, RoutedEventArgs e) => _browser.Back();
+    private void OnForwardClick(object sender, RoutedEventArgs e) => _browser.Forward();
+    private void OnReloadClick(object sender, RoutedEventArgs e) => _browser.Reload();
+    private void OnRetryClick(object sender, RoutedEventArgs e) => _browser.Reload();
+    private void OnOpenAddressClick(object sender, RoutedEventArgs e) => _browser.EditAddress();
+    private void OnToggleFoldClick(object sender, RoutedEventArgs e) => _browser.ToggleFold();
+    private void OnNewTabClick(object sender, RoutedEventArgs e) => _browser.NewTab();
+    private void OnSettingsClick(object sender, RoutedEventArgs e) => _browser.OpenSettings();
+    private void OnSettingsCloseClick(object sender, RoutedEventArgs e) => _browser.IsSettingsOpen = false;
+    private void OnSettingsScrimPressed(object sender, PointerRoutedEventArgs e) => _browser.IsSettingsOpen = false;
+    private void OnMakeDefaultBrowserClick(object sender, RoutedEventArgs e)
+    {
+        DefaultBrowser.RegisterCurrentUser();
+        DefaultBrowser.OpenSystemDefaultAppsPage();
+    }
+
+    private void OnAppearanceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSettingsUi) return;
+        if (AppearanceCombo.SelectedItem is ComboBoxItem item &&
+            Enum.TryParse<AppearanceMode>(item.Tag?.ToString(), out var mode))
+        {
+            _browser.SetAppearance(mode);
+        }
+    }
+
+    private void OnLayoutChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSettingsUi) return;
+        if (LayoutCombo.SelectedItem is ComboBoxItem item)
+        {
+            var wantSidebar = item.Tag?.ToString() == "Sidebar";
+            if (wantSidebar != _browser.IsSidebar)
+                _browser.ToggleSidebar();
+        }
+    }
+
+    private void OnEngineChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSettingsUi) return;
+        if (EngineCombo.SelectedItem is ComboBoxItem item &&
+            Enum.TryParse<SearchEngine>(item.Tag?.ToString(), out var engine))
+        {
+            CustomEngineBox.Visibility = engine == SearchEngine.Custom ? Visibility.Visible : Visibility.Collapsed;
+            _browser.SetSearchEngine(engine);
+        }
+    }
+
+    private void OnCustomEngineLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_syncingSettingsUi) return;
+        _browser.SetSearchEngine(SearchEngine.Custom, CustomEngineBox.Text);
+    }
+}

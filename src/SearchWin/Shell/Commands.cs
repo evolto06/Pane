@@ -1,0 +1,135 @@
+namespace SearchWin.Shell;
+
+/// <summary>
+/// A keyboard shortcut combination, using Ctrl on Windows where upstream uses Command.
+/// </summary>
+public readonly record struct KeyCombo(
+    string Key,
+    bool Ctrl = true,
+    bool Shift = false,
+    bool Alt = false)
+{
+    public string NormalizedKey => Key switch
+    {
+        "=" or "+" => "+",
+        _ => Key.ToLowerInvariant()
+    };
+
+    public KeyCombo Normalize() => new(NormalizedKey, Ctrl, Shift, Key is "=" or "+" ? false : Alt);
+
+    public string Display
+    {
+        get
+        {
+            var k = NormalizedKey switch
+            {
+                "left" => "←",
+                "right" => "→",
+                "up" => "↑",
+                "down" => "↓",
+                "return" => "Enter",
+                "tab" => "Tab",
+                "escape" => "Esc",
+                _ => NormalizedKey.ToUpperInvariant()
+            };
+            return (Ctrl ? "Ctrl+" : "") + (Alt ? "Alt+" : "") + (Shift ? "Shift+" : "") + k;
+        }
+    }
+
+    /// <summary>
+    /// The form the page key bridge (Assets/Scripts/page_keys.js) reports, such as "ctrl+shift+t".
+    /// </summary>
+    public string BridgeName
+    {
+        get
+        {
+            var n = Normalize();
+            return (n.Ctrl ? "ctrl+" : "") + (n.Alt ? "alt+" : "") + (n.Shift ? "shift+" : "") + n.NormalizedKey;
+        }
+    }
+}
+
+public sealed record BrowserCommand(
+    string Id,
+    string Title,
+    string Section,
+    KeyCombo? DefaultKey,
+    Action<Browser> Execute);
+
+/// <summary>
+/// Single unified command table matching upstream Shortcuts.swift IDs,
+/// mapping Command to Ctrl for Windows.
+/// </summary>
+public static class Commands
+{
+    public static readonly IReadOnlyList<BrowserCommand> All =
+    [
+        new("app.settings", "Settings…", "SearchWin", new KeyCombo(","), b => b.OpenSettings()),
+        new("app.escape", "Close Overlay or Stop Loading", "SearchWin", new KeyCombo("escape", Ctrl: false), b => b.HandleEscape()),
+
+        new("file.newTab", "New Tab", "File", new KeyCombo("t"), b => b.NewTab()),
+        new("file.closeTab", "Close Tab", "File", new KeyCombo("w"), b => b.CloseFront()),
+        new("file.reopen", "Reopen Closed Tab", "File", new KeyCombo("t", Shift: true), b => b.Reopen()),
+        new("file.openAddress", "Open Address…", "File", new KeyCombo("l"), b => b.EditAddress()),
+        new("file.print", "Print…", "File", new KeyCombo("p"), b => b.PrintActive()),
+
+        new("edit.find", "Find on Page…", "Edit", new KeyCombo("f"), b => b.OpenFind()),
+
+        new("view.fold", "Hide Sidebar or Tab Bar", "View", new KeyCombo("s"), b => b.ToggleFold()),
+        new("view.sidebar", "Show Tabs in Sidebar", "View", new KeyCombo("s", Shift: true), b => b.ToggleSidebar()),
+        new("view.reload", "Reload Page", "View", new KeyCombo("r"), b => b.Reload(bypassCache: false)),
+        new("view.reloadOrigin", "Reload Page From Origin", "View", new KeyCombo("r", Shift: true), b => b.Reload(bypassCache: true)),
+
+        new("tabs.back", "Back", "Tabs", new KeyCombo("["), b => b.Back()),
+        new("tabs.forward", "Forward", "Tabs", new KeyCombo("]"), b => b.Forward()),
+        new("tabs.backAlt", "Back (Alt+Left)", "Tabs", new KeyCombo("left", Ctrl: false, Alt: true), b => b.Back()),
+        new("tabs.forwardAlt", "Forward (Alt+Right)", "Tabs", new KeyCombo("right", Ctrl: false, Alt: true), b => b.Forward()),
+        new("tabs.previous", "Previous Tab", "Tabs", new KeyCombo("[", Shift: true), b => b.StepTab(-1)),
+        new("tabs.next", "Next Tab", "Tabs", new KeyCombo("]", Shift: true), b => b.StepTab(1)),
+        new("tabs.recent", "Next Tab (Ctrl+Tab)", "Tabs", new KeyCombo("tab"), b => b.StepTab(1)),
+        new("tabs.recentPrevious", "Previous Tab (Ctrl+Shift+Tab)", "Tabs", new KeyCombo("tab", Shift: true), b => b.StepTab(-1)),
+        new("tabs.search", "Search Tabs…", "Tabs", new KeyCombo("k"), b => b.SummonSwitcher()),
+        new("tabs.duplicate", "Duplicate Tab", "Tabs", new KeyCombo("d"), b => b.DuplicateActive()),
+        new("tabs.copyAddress", "Copy Address", "Tabs", new KeyCombo("c", Shift: true), b => b.CopyAddressRequested()),
+        new("tabs.pasteAndGo", "Paste and Go", "Tabs", new KeyCombo("v", Shift: true), b => b.PasteAndGoRequested()),
+
+        new("tabs.select1", "Select Tab 1", "Tabs", new KeyCombo("1"), b => b.SelectTabNumber(1)),
+        new("tabs.select2", "Select Tab 2", "Tabs", new KeyCombo("2"), b => b.SelectTabNumber(2)),
+        new("tabs.select3", "Select Tab 3", "Tabs", new KeyCombo("3"), b => b.SelectTabNumber(3)),
+        new("tabs.select4", "Select Tab 4", "Tabs", new KeyCombo("4"), b => b.SelectTabNumber(4)),
+        new("tabs.select5", "Select Tab 5", "Tabs", new KeyCombo("5"), b => b.SelectTabNumber(5)),
+        new("tabs.select6", "Select Tab 6", "Tabs", new KeyCombo("6"), b => b.SelectTabNumber(6)),
+        new("tabs.select7", "Select Tab 7", "Tabs", new KeyCombo("7"), b => b.SelectTabNumber(7)),
+        new("tabs.select8", "Select Tab 8", "Tabs", new KeyCombo("8"), b => b.SelectTabNumber(8)),
+        new("tabs.select9", "Select Last Tab", "Tabs", new KeyCombo("9"), b => b.SelectTabNumber(9)),
+    ];
+
+    private static readonly Dictionary<string, BrowserCommand> ById =
+        All.ToDictionary(c => c.Id, StringComparer.Ordinal);
+
+    private static readonly Dictionary<KeyCombo, BrowserCommand> ByKey = BuildKeyMap();
+
+    private static Dictionary<KeyCombo, BrowserCommand> BuildKeyMap()
+    {
+        var map = new Dictionary<KeyCombo, BrowserCommand>();
+        foreach (var cmd in All)
+        {
+            if (cmd.DefaultKey is { } key)
+                map[key.Normalize()] = cmd;
+        }
+        return map;
+    }
+
+    public static BrowserCommand? Named(string id) => ById.GetValueOrDefault(id);
+
+    public static BrowserCommand? Match(KeyCombo combo) => ByKey.GetValueOrDefault(combo.Normalize());
+
+    public static BrowserCommand? MatchBridgeName(string name) =>
+        All.FirstOrDefault(c => c.DefaultKey is { } k && string.Equals(k.BridgeName, name, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Every default key in bridge form, for the page key script.
+    /// </summary>
+    public static IReadOnlyList<string> BridgeNames() =>
+        All.Where(c => c.DefaultKey is not null).Select(c => c.DefaultKey!.Value.BridgeName).Distinct().ToList();
+}

@@ -1,0 +1,453 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="SearchWin.Shell.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SearchWin.Shell"
+    Title="SearchWin">
+
+    <Grid
+        x:Name="RootGrid"
+        Background="{StaticResource PaletteFrameBrush}"
+        KeyDown="OnRootKeyDown"
+        PointerPressed="OnRootPointerPressed">
+
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="TitleBarRow" Height="36" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Title Bar / Top Tab Strip -->
+        <Grid Grid.Row="0" Height="36">
+            <Grid
+                x:Name="TitleBarDragArea"
+                Background="{StaticResource PaletteTransparentBrush}" />
+
+            <!-- Top Strip Mode Chrome (visible when IsSidebar == false) -->
+            <Grid
+                x:Name="TopStripContainer"
+                Visibility="Collapsed"
+                Padding="12,4,148,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button Click="OnBackClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Back (Ctrl+[)">
+                        <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
+                    <Button Click="OnForwardClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Forward (Ctrl+])">
+                        <FontIcon Glyph="&#xE72A;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
+                    <Button Click="OnReloadClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Reload (Ctrl+R)">
+                        <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
+                </StackPanel>
+
+                <ScrollViewer
+                    Grid.Column="1"
+                    HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollBarVisibility="Disabled"
+                    VerticalAlignment="Center">
+                    <StackPanel x:Name="TopStripTabsPanel" Orientation="Horizontal" Spacing="4" />
+                </ScrollViewer>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <Button Click="OnNewTabClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="New Tab (Ctrl+T)">
+                        <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
+                    <Button Click="OnSettingsClick" Padding="8,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Settings (Ctrl+,)">
+                        <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Main Workspace -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumnDef" Width="240" />
+                <ColumnDefinition x:Name="SplitterColumnDef" Width="6" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Sidebar Column -->
+            <Grid
+                x:Name="SidebarContainer"
+                Grid.Column="0"
+                Background="{StaticResource PaletteFrameBrush}"
+                Padding="10,4,6,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Navigation & Column Controls -->
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Left">
+                        <Button Click="OnBackClick" Padding="6,5" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Back (Ctrl+[)">
+                            <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                        </Button>
+                        <Button Click="OnForwardClick" Padding="6,5" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Forward (Ctrl+])">
+                            <FontIcon Glyph="&#xE72A;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                        </Button>
+                        <Button Click="OnReloadClick" Padding="6,5" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Reload (Ctrl+R)">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{StaticResource PaletteInkBrush}" />
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                        <Button Click="OnOpenAddressClick" Padding="6,5" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Open Address (Ctrl+L)">
+                            <FontIcon Glyph="&#xE721;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                        </Button>
+                        <Button Click="OnToggleFoldClick" Padding="6,5" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Fold Column (Ctrl+S)">
+                            <FontIcon Glyph="&#xE89F;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Pinned Squares -->
+                <Grid
+                    x:Name="PinnedPanelHost"
+                    Grid.Row="1"
+                    Margin="0,0,0,8"
+                    Visibility="Collapsed">
+                    <VariableSizedWrapGrid x:Name="PinnedWrapGrid" Orientation="Horizontal" MaximumRowsOrColumns="5" />
+                </Grid>
+
+                <!-- Tab List -->
+                <ListView
+                    x:Name="SidebarTabsList"
+                    Grid.Row="2"
+                    SelectionMode="Single"
+                    CanReorderItems="True"
+                    AllowDrop="True"
+                    DragItemsCompleted="OnSidebarTabsReordered"
+                    SelectionChanged="OnSidebarSelectionChanged"
+                    Padding="0"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0,1" />
+                            <Setter Property="MinHeight" Value="32" />
+                            <Setter Property="Background" Value="{StaticResource PaletteTransparentBrush}" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                </ListView>
+
+                <!-- Bottom Actions: New Tab + Settings -->
+                <Grid Grid.Row="3" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        Grid.Column="0"
+                        Click="OnNewTabClick"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        Padding="10,7"
+                        CornerRadius="8"
+                        Background="{StaticResource PaletteTransparentBrush}"
+                        BorderThickness="0">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{StaticResource PaletteFaintBrush}" />
+                            <TextBlock Text="New tab" FontSize="13" Foreground="{StaticResource PaletteMutedBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        Grid.Column="1"
+                        Click="OnSettingsClick"
+                        Padding="8,7"
+                        CornerRadius="8"
+                        Background="{StaticResource PaletteTransparentBrush}"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="Settings (Ctrl+,)">
+                        <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                    </Button>
+                </Grid>
+            </Grid>
+
+            <!-- Resizable Column Splitter (180-400 px) -->
+            <local:SplitterHandle
+                x:Name="ColumnSplitter"
+                Grid.Column="1"
+                Background="{StaticResource PaletteTransparentBrush}"
+                PointerPressed="OnSplitterPointerPressed"
+                PointerMoved="OnSplitterPointerMoved"
+                PointerReleased="OnSplitterPointerReleased"
+                PointerEntered="OnSplitterPointerEntered"
+                PointerExited="OnSplitterPointerExited" />
+
+            <!-- Page Card Container -->
+            <Border
+                x:Name="PageCard"
+                Grid.Column="2"
+                Margin="0,0,8,8"
+                CornerRadius="8"
+                Background="{StaticResource PaletteGroundBrush}"
+                BorderBrush="{StaticResource PaletteHairlineBrush}"
+                BorderThickness="1">
+
+                <Grid>
+                    <!-- WebView2 Host Layer -->
+                    <Grid x:Name="WebViewHostContainer" />
+
+                    <!-- 2px Loading Progress Line -->
+                    <ProgressBar
+                        x:Name="LoadingBar"
+                        Height="2"
+                        VerticalAlignment="Top"
+                        IsIndeterminate="True"
+                        Visibility="Collapsed"
+                        Foreground="{StaticResource PaletteInkBrush}"
+                        Background="{StaticResource PaletteTransparentBrush}" />
+
+                    <!-- Failed Navigation Error Page -->
+                    <Grid
+                        x:Name="ErrorOverlay"
+                        Visibility="Collapsed"
+                        Background="{StaticResource PaletteGroundBrush}">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="460" Padding="24">
+                            <TextBlock Text="This page couldn't load" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
+                            <TextBlock x:Name="ErrorAddressText" FontSize="13" Foreground="{StaticResource PaletteMutedBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ErrorDetailText" FontSize="13" Foreground="{StaticResource PaletteMutedBrush}" TextWrapping="Wrap" />
+                            <Button
+                                Content="Try again"
+                                Click="OnRetryClick"
+                                HorizontalAlignment="Left"
+                                Padding="14,7"
+                                CornerRadius="8"
+                                Background="{StaticResource PaletteWashBrush}"
+                                Foreground="{StaticResource PaletteInkBrush}"
+                                BorderThickness="0" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Find on Page Bar (Ctrl+F) -->
+                    <Border
+                        x:Name="FindBarOverlay"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,12,0"
+                        Padding="10,6"
+                        CornerRadius="10"
+                        Background="{StaticResource PaletteGroundBrush}"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBox
+                                x:Name="FindInputBox"
+                                Width="200"
+                                PlaceholderText="Find on page"
+                                BorderThickness="0"
+                                Background="{StaticResource PaletteTransparentBrush}"
+                                Foreground="{StaticResource PaletteInkBrush}"
+                                TextChanged="OnFindTextChanged"
+                                KeyDown="OnFindKeyDown" />
+                            <TextBlock
+                                x:Name="FindCountText"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Foreground="{StaticResource PaletteMutedBrush}"
+                                MinWidth="52" />
+                            <Button Click="OnFindPrevClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Previous (Shift+Enter)">
+                                <FontIcon Glyph="&#xE70E;" FontSize="11" Foreground="{StaticResource PaletteInkBrush}" />
+                            </Button>
+                            <Button Click="OnFindNextClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Next (Enter)">
+                                <FontIcon Glyph="&#xE70D;" FontSize="11" Foreground="{StaticResource PaletteInkBrush}" />
+                            </Button>
+                            <Button Click="OnFindCloseClick" Padding="6,4" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Close (Esc)">
+                                <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{StaticResource PaletteMutedBrush}" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Omnibox Overlay (Ctrl+L / Ctrl+K / Blank Tab) -->
+                    <Grid x:Name="OmniboxOverlay" Visibility="Collapsed">
+                        <Border
+                            x:Name="OmniboxScrim"
+                            Background="{StaticResource PaletteScrimBrush}"
+                            PointerPressed="OnOmniboxScrimPressed" />
+
+                        <StackPanel
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Width="560"
+                            Margin="0,0,0,48"
+                            Spacing="8">
+
+                            <Border
+                                x:Name="OmniboxFrame"
+                                CornerRadius="14"
+                                Padding="18,12"
+                                Background="{StaticResource PaletteGroundBrush}"
+                                BorderBrush="{StaticResource PaletteHairlineBrush}"
+                                BorderThickness="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        x:Name="OmniboxModeIcon"
+                                        Grid.Column="0"
+                                        Glyph="&#xE721;"
+                                        FontSize="14"
+                                        Foreground="{StaticResource PaletteMutedBrush}"
+                                        Margin="0,0,10,0"
+                                        VerticalAlignment="Center" />
+                                    <TextBox
+                                        x:Name="OmniboxInput"
+                                        Grid.Column="1"
+                                        FontSize="15"
+                                        BorderThickness="0"
+                                        Background="{StaticResource PaletteTransparentBrush}"
+                                        Foreground="{StaticResource PaletteInkBrush}"
+                                        PlaceholderText="Enter a web address"
+                                        TextChanged="OnOmniboxTextChanged"
+                                        PreviewKeyDown="OnOmniboxPreviewKeyDown" />
+                                </Grid>
+                            </Border>
+
+                            <Border
+                                x:Name="SuggestionsFrame"
+                                Visibility="Collapsed"
+                                CornerRadius="14"
+                                Padding="6"
+                                Background="{StaticResource PaletteGroundBrush}"
+                                BorderBrush="{StaticResource PaletteHairlineBrush}"
+                                BorderThickness="1">
+                                <ListView
+                                    x:Name="SuggestionsList"
+                                    SelectionMode="Single"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="OnSuggestionItemClick"
+                                    MaxHeight="280">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="MinHeight" Value="36" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                </ListView>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Minimal Settings Overlay (Ctrl+,) -->
+                    <Grid x:Name="SettingsOverlay" Visibility="Collapsed">
+                        <Border Background="{StaticResource PaletteScrimBrush}" PointerPressed="OnSettingsScrimPressed" />
+                        <Border
+                            Width="460"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            CornerRadius="14"
+                            Padding="24"
+                            Background="{StaticResource PaletteGroundBrush}"
+                            BorderBrush="{StaticResource PaletteHairlineBrush}"
+                            BorderThickness="1">
+                            <StackPanel Spacing="16">
+                                <Grid>
+                                    <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
+                                    <Button Click="OnSettingsCloseClick" HorizontalAlignment="Right" Padding="6" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0">
+                                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" />
+                                    </Button>
+                                </Grid>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Appearance" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
+                                    <ComboBox x:Name="AppearanceCombo" HorizontalAlignment="Stretch" SelectionChanged="OnAppearanceChanged">
+                                        <ComboBoxItem Content="System" Tag="System" />
+                                        <ComboBoxItem Content="Light" Tag="Light" />
+                                        <ComboBoxItem Content="Dark" Tag="Dark" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Tab Layout" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
+                                    <ComboBox x:Name="LayoutCombo" HorizontalAlignment="Stretch" SelectionChanged="OnLayoutChanged">
+                                        <ComboBoxItem Content="Down the left" Tag="Sidebar" />
+                                        <ComboBoxItem Content="Across the top" Tag="Top" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Search Engine" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
+                                    <ComboBox x:Name="EngineCombo" HorizontalAlignment="Stretch" SelectionChanged="OnEngineChanged">
+                                        <ComboBoxItem Content="Google" Tag="Google" />
+                                        <ComboBoxItem Content="DuckDuckGo" Tag="DuckDuckGo" />
+                                        <ComboBoxItem Content="Bing" Tag="Bing" />
+                                        <ComboBoxItem Content="Ecosia" Tag="Ecosia" />
+                                        <ComboBoxItem Content="Startpage" Tag="Startpage" />
+                                        <ComboBoxItem Content="Kagi" Tag="Kagi" />
+                                        <ComboBoxItem Content="Brave Search" Tag="Brave" />
+                                        <ComboBoxItem Content="Qwant" Tag="Qwant" />
+                                        <ComboBoxItem Content="Custom" Tag="Custom" />
+                                    </ComboBox>
+                                    <TextBox
+                                        x:Name="CustomEngineBox"
+                                        PlaceholderText="https://example.com/search?q=%s"
+                                        Visibility="Collapsed"
+                                        LostFocus="OnCustomEngineLostFocus" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Default Browser" FontSize="13" FontWeight="Medium" Foreground="{StaticResource PaletteInkBrush}" />
+                                    <Button
+                                        Content="Make SearchWin Default Browser…"
+                                        Click="OnMakeDefaultBrowserClick"
+                                        HorizontalAlignment="Left"
+                                        Padding="12,7"
+                                        CornerRadius="8"
+                                        Background="{StaticResource PaletteWashBrush}"
+                                        Foreground="{StaticResource PaletteInkBrush}"
+                                        BorderThickness="0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Hover Edge Reveal Sensor + Floating Sidebar when Folded -->
+            <Border
+                x:Name="FoldRevealSensor"
+                Grid.Column="0"
+                Grid.ColumnSpan="3"
+                Width="8"
+                HorizontalAlignment="Left"
+                Background="{StaticResource PaletteTransparentBrush}"
+                Visibility="Collapsed"
+                PointerEntered="OnFoldSensorPointerEntered" />
+
+            <Border
+                x:Name="FloatingSidebarOverlay"
+                Grid.Column="0"
+                Grid.ColumnSpan="3"
+                Width="240"
+                HorizontalAlignment="Left"
+                Margin="8,0,0,8"
+                CornerRadius="10"
+                Background="{StaticResource PaletteFrameBrush}"
+                BorderBrush="{StaticResource PaletteHairlineBrush}"
+                BorderThickness="1"
+                Visibility="Collapsed"
+                PointerExited="OnFloatingSidebarPointerExited">
+                <StackPanel Padding="10" Spacing="8">
+                    <TextBlock Text="Tabs" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource PaletteMutedBrush}" />
+                    <Button Click="OnToggleFoldClick" Content="Unfold Sidebar (Ctrl+S)" HorizontalAlignment="Stretch" Padding="8,6" CornerRadius="6" Background="{StaticResource PaletteWashBrush}" Foreground="{StaticResource PaletteInkBrush}" BorderThickness="0" />
+                    <ListView x:Name="FloatingTabsList" SelectionMode="Single" SelectionChanged="OnFloatingSelectionChanged" MaxHeight="500" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
