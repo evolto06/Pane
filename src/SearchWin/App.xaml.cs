@@ -16,11 +16,13 @@ public partial class App : Application
         _singleInstance = singleInstance;
         _initialUrl = initialUrl;
         InitializeComponent();
-        Palette.ApplyResources(Resources, AppearanceMode.System);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Palette brushes must exist before MainWindow's XAML resolves them, but creating
+        // them in the App constructor fails fast inside WinUI (E_UNEXPECTED), so do it here.
+        Palette.ApplyResources(Resources, AppearanceMode.System);
         DefaultBrowser.RegisterCurrentUser();
 
         _window = new MainWindow(_initialUrl);
