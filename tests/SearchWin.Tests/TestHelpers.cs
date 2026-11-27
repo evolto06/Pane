@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using SearchWin.Design;
 using SearchWin.Tabs;
 
 namespace SearchWin.Tests;
@@ -60,6 +61,49 @@ internal sealed class MockTabHost : ITabHost
     public Task<FindPageResult> FindAsync(string query, bool forward, bool findNext) => Task.FromResult(new FindPageResult(0, 0));
     public Task ClearFindAsync() => Task.CompletedTask;
     public void Dispose() => Disposed = true;
+
+    // Phase 2 recording
+    public List<string> Scripts { get; } = [];
+    public Func<string, string?>? OnScript { get; set; }
+    public int RefreshScriptsCount { get; private set; }
+    public int SuspendCount { get; private set; }
+    public int ResumeCount { get; private set; }
+    public int CaptureCount { get; private set; }
+    public byte[]? Picture { get; set; } = [1, 2, 3];
+    public List<AppearanceMode> ColorSchemes { get; } = [];
+    public List<string> Calls { get; } = [];
+    public string BridgeNonce { get; set; } = "testnonce";
+    public bool CanGoBackNow { get; set; }
+    public bool CanGoForwardNow { get; set; }
+
+    public Task<string?> RunScriptAsync(string script)
+    {
+        Scripts.Add(script);
+        return Task.FromResult(OnScript?.Invoke(script));
+    }
+
+    public void RefreshPageScripts() => RefreshScriptsCount++;
+    public void ApplyColorScheme(AppearanceMode mode) => ColorSchemes.Add(mode);
+
+    public Task SuspendAsync()
+    {
+        SuspendCount++;
+        Calls.Add("suspend");
+        return Task.CompletedTask;
+    }
+
+    public void Resume()
+    {
+        ResumeCount++;
+        Calls.Add("resume");
+    }
+
+    public Task<byte[]?> CapturePreviewAsync()
+    {
+        CaptureCount++;
+        Calls.Add("capture");
+        return Task.FromResult(Picture);
+    }
 }
 
 internal sealed class MockTabHostFactory : ITabHostFactory
