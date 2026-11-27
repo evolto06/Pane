@@ -68,6 +68,18 @@ public sealed partial class Tab : ObservableObject
     public string Draft { get; set; } = "";
     public Guid? OpenerId { get; set; }
     public Guid? GroupId { get; set; }
+
+    /// <summary>The pin folder this pin is in (PinDef.folder); only pins have one.</summary>
+    public Guid? PinFolderId { get; set; }
+
+    /// <summary>A private tab: its own InPrivate profile, and never saved, remembered or reopened.</summary>
+    public bool IsPrivate { get; init; }
+
+    /// <summary>The space whose profile the page runs in, stamped when the page is first made.</summary>
+    public Guid? SpaceId { get; set; }
+
+    /// <summary>The WebView2 profile name for the page (null for the default profile); set when the host is made.</summary>
+    public string? ProfileName { get; set; }
     public string? PinTitle { get; set; }
     public bool IsAwake => Host is not null;
     public ITabHost? Host { get; private set; }

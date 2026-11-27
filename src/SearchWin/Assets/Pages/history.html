@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History</title>
+<style id="palette">/*__PALETTE__*/</style>
+<link rel="stylesheet" href="search://history/pages.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>History</h1>
+    <div class="tools">
+      <input id="find" type="search" placeholder="Search history" aria-label="Search history" autocomplete="off" spellcheck="false">
+      <button id="clear" type="button">Delete all history</button>
+      <span id="sure" class="confirm" hidden>
+        <span>Delete everything?</span>
+        <button id="sure-yes" type="button">Delete</button>
+        <button id="sure-no" type="button" class="quiet">Cancel</button>
+      </span>
+    </div>
+  </header>
+  <div id="content"></div>
+  <p id="none" hidden>Nothing to show.</p>
+</main>
+<script src="search://history/history.js"></script>
+</body>
+</html>

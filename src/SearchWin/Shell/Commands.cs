@@ -54,7 +54,8 @@ public sealed record BrowserCommand(
     string Title,
     string Section,
     KeyCombo? DefaultKey,
-    Action<Browser> Execute);
+    Action<Browser> Execute,
+    string? Feature = null);
 
 /// <summary>
 /// Single unified command table matching upstream Shortcuts.swift IDs,
@@ -72,6 +73,7 @@ public static class Commands
         new("file.reopen", "Reopen Closed Tab", "File", new KeyCombo("t", Shift: true), b => b.Reopen()),
         new("file.openAddress", "Open Address…", "File", new KeyCombo("l"), b => b.EditAddress()),
         new("file.print", "Print…", "File", new KeyCombo("p"), b => b.PrintActive()),
+        new("file.newPrivateTab", "New Private Tab", "File", new KeyCombo("n", Shift: true), b => b.NewPrivateTab(), "privateTabs"),
 
         new("edit.find", "Find on Page…", "Edit", new KeyCombo("f"), b => b.OpenFind()),
 
@@ -96,6 +98,33 @@ public static class Commands
         new("tabs.duplicate", "Duplicate Tab", "Tabs", new KeyCombo("d"), b => b.DuplicateActive()),
         new("tabs.copyAddress", "Copy Address", "Tabs", new KeyCombo("c", Shift: true), b => b.CopyAddressRequested()),
         new("tabs.pasteAndGo", "Paste and Go", "Tabs", new KeyCombo("v", Shift: true), b => b.PasteAndGoRequested()),
+
+        // Phase 3: Split View, spaces, bookmarks, history and downloads. Each does nothing until its feature is on.
+        new("tabs.split", "Split Current Page", "Tabs", new KeyCombo("n", Alt: true), b => b.SplitWithNext(), "splitView"),
+        new("tabs.focusLeftPane", "Focus Left Page", "Tabs", new KeyCombo("left", Alt: true), b => b.FocusPane(-1), "splitView"),
+        new("tabs.focusRightPane", "Focus Right Page", "Tabs", new KeyCombo("right", Alt: true), b => b.FocusPane(1), "splitView"),
+        new("tabs.swapSplit", "Swap Pages", "Tabs", null, b => b.SwapSplit(), "splitView"),
+        new("tabs.separateSplit", "Separate Split Tabs", "Tabs", null, b => b.SeparateSplit(), "splitView"),
+
+        new("spaces.1", "Space 1", "Spaces", new KeyCombo("1", Alt: true), b => b.SwitchSpaceNumber(1), "spaces"),
+        new("spaces.2", "Space 2", "Spaces", new KeyCombo("2", Alt: true), b => b.SwitchSpaceNumber(2), "spaces"),
+        new("spaces.3", "Space 3", "Spaces", new KeyCombo("3", Alt: true), b => b.SwitchSpaceNumber(3), "spaces"),
+        new("spaces.4", "Space 4", "Spaces", new KeyCombo("4", Alt: true), b => b.SwitchSpaceNumber(4), "spaces"),
+        new("spaces.5", "Space 5", "Spaces", new KeyCombo("5", Alt: true), b => b.SwitchSpaceNumber(5), "spaces"),
+        new("spaces.6", "Space 6", "Spaces", new KeyCombo("6", Alt: true), b => b.SwitchSpaceNumber(6), "spaces"),
+        new("spaces.7", "Space 7", "Spaces", new KeyCombo("7", Alt: true), b => b.SwitchSpaceNumber(7), "spaces"),
+        new("spaces.8", "Space 8", "Spaces", new KeyCombo("8", Alt: true), b => b.SwitchSpaceNumber(8), "spaces"),
+        new("spaces.9", "Space 9", "Spaces", new KeyCombo("9", Alt: true), b => b.SwitchSpaceNumber(9), "spaces"),
+        new("spaces.next", "Next Space", "Spaces", null, b => b.StepSpace(1), "spaces"),
+        new("spaces.previous", "Previous Space", "Spaces", null, b => b.StepSpace(-1), "spaces"),
+
+        new("bookmarks.add", "Add This Page", "Bookmarks", new KeyCombo("b", Shift: true), b => b.BookmarkActive(), "bookmarks"),
+        new("bookmarks.show", "Show Bookmarks…", "Bookmarks", null, b => b.OpenBookmarks(), "bookmarks"),
+        new("bookmarks.bar", "Show Bookmarks Bar", "Bookmarks", null, b => b.ToggleBookmarksBar(), "bookmarks"),
+
+        new("history.show", "Show History…", "History", new KeyCombo("y"), b => b.OpenHistory(), "historyPage"),
+        new("history.downloads", "Downloads…", "History", new KeyCombo("j", Shift: true), b => b.ToggleDownloads(), "downloads"),
+        new("history.clear", "Clear History", "History", null, b => { if (b.HistoryPageEnabled) b.ClearHistory(); }, "historyPage"),
 
         new("tabs.select1", "Select Tab 1", "Tabs", new KeyCombo("1"), b => b.SelectTabNumber(1)),
         new("tabs.select2", "Select Tab 2", "Tabs", new KeyCombo("2"), b => b.SelectTabNumber(2)),
@@ -132,8 +161,10 @@ public static class Commands
         All.FirstOrDefault(c => c.DefaultKey is { } k && string.Equals(k.BridgeName, name, StringComparison.Ordinal));
 
     /// <summary>
-    /// Every default key in bridge form, for the page key script.
+    /// Every default key in bridge form, for the page key script. With <paramref name="featureOn"/>, the keys
+    /// of a Phase 3 feature that is off are left out, so a page keeps them as it did in Phase 2.
     /// </summary>
-    public static IReadOnlyList<string> BridgeNames() =>
-        All.Where(c => c.DefaultKey is not null).Select(c => c.DefaultKey!.Value.BridgeName).Distinct().ToList();
+    public static IReadOnlyList<string> BridgeNames(Func<string, bool>? featureOn = null) =>
+        All.Where(c => c.DefaultKey is not null && (c.Feature is null || featureOn is null || featureOn(c.Feature)))
+            .Select(c => c.DefaultKey!.Value.BridgeName).Distinct().ToList();
 }

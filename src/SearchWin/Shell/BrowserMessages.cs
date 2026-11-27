@@ -23,6 +23,11 @@ public sealed partial class Browser
             case "veil":
                 HandleVeilMessage(tab, root);
                 break;
+            case "peek":
+                if (root.TryGetProperty("url", out var pu) && pu.ValueKind == JsonValueKind.String &&
+                    Uri.TryCreate(pu.GetString(), UriKind.Absolute, out var peekUrl))
+                    OpenPeek(peekUrl, tab);
+                break;
             case "readerLook":
                 if (root.TryGetProperty("look", out var l) && l.ValueKind == JsonValueKind.String)
                     SetReaderLook(l.GetString() ?? "system");

@@ -21,6 +21,29 @@ public sealed class ShieldSettings
     public List<string> Paused { get; set; } = [];
 }
 
+/// <summary>
+/// Phase 3's features, every one off until it is turned on in Settings, as upstream ships them. With all
+/// of them off the app is the Phase 2 app.
+/// </summary>
+public sealed class OrganizingSettings
+{
+    public bool Spaces { get; set; }
+    public bool TabGroups { get; set; }
+    public bool PinFolders { get; set; }
+    public bool SplitView { get; set; }
+    public bool Bookmarks { get; set; }
+    public bool BookmarksBar { get; set; }
+    public bool HistoryPage { get; set; }
+    public bool Downloads { get; set; }
+    public bool Peek { get; set; }
+    public bool PrivateTabs { get; set; }
+
+    /// <summary>Whether any of them is on (nothing changes in the Phase 2 app while this is false).</summary>
+    [JsonIgnore]
+    public bool AnyOn => Spaces || TabGroups || PinFolders || SplitView || Bookmarks || BookmarksBar
+                         || HistoryPage || Downloads || Peek || PrivateTabs;
+}
+
 public sealed class AppSettings
 {
     public bool Sidebar { get; set; } = true;
@@ -45,6 +68,10 @@ public sealed class AppSettings
     public bool EngineSuggests { get; set; } = false;
     public List<KeywordEntry> Keywords { get; set; } = [];
     public WindowBounds? Window { get; set; }
+    public OrganizingSettings Organizing { get; set; } = new();
+
+    /// <summary>The space that was in front when the app last closed (only read while Spaces is on).</summary>
+    public Guid? ActiveSpace { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

@@ -77,6 +77,8 @@ public sealed partial class MainWindow : Window
         RefreshTabs();
         RefreshOmnibox();
         RefreshHiddenPanel();
+        StartDownloadsUi();
+        RefreshOrganizing();
 
         _sleepTimer = DispatcherQueue.CreateTimer();
         _sleepTimer.IsRepeating = true;
@@ -121,6 +123,25 @@ public sealed partial class MainWindow : Window
             FindInputBox.Focus(FocusState.Programmatic);
             FindInputBox.SelectAll();
         };
+
+        // Phase 3: each of these draws nothing until its setting is on.
+        _browser.SpacesChanged += () => DispatcherQueue.TryEnqueue(() => { RefreshSpaces(); RefreshTabs(); RefreshStage(); });
+        _browser.OrganizingChanged += () => DispatcherQueue.TryEnqueue(RefreshOrganizing);
+        _browser.SplitChanged += () => DispatcherQueue.TryEnqueue(RefreshStage);
+        _browser.Groups.CollectionChanged += (_, _) => RefreshTabs();
+        _browser.PinFolders.CollectionChanged += (_, _) => RefreshTabs();
+        _browser.Bookmarks.Changed += () => DispatcherQueue.TryEnqueue(RefreshBookmarksBar);
+    }
+
+    /// <summary>Everything the Phase 3 settings switch, drawn again.</summary>
+    private void RefreshOrganizing()
+    {
+        RefreshSpaces();
+        RefreshTabs();
+        RefreshBookmarksBar();
+        RefreshBookmarkToast();
+        RefreshDownloads();
+        RefreshStage();
     }
 
     private void InitWindowBounds()
@@ -218,21 +239,26 @@ public sealed partial class MainWindow : Window
     {
         Palette.ApplyResources(Application.Current.Resources, _browser.Appearance);
         RootGrid.RequestedTheme = Palette.ResolveElementTheme(_browser.Appearance);
+        RefreshSpaceWash();
         RefreshTabs();
         RefreshSuggestions();
     }
 
+    private readonly HashSet<Tab> _watchedTabs = [];
+
     private void OnTabsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.NewItems is not null)
+        // Follow what is in the column now: Clear() (a space switch) reports no old items.
+        var now = _browser.Tabs.ToHashSet();
+        foreach (var gone in _watchedTabs.Where(t => !now.Contains(t)).ToList())
         {
-            foreach (Tab t in e.NewItems)
-                t.PropertyChanged += OnTabPropertyChanged;
+            gone.PropertyChanged -= OnTabPropertyChanged;
+            _watchedTabs.Remove(gone);
         }
-        if (e.OldItems is not null)
+        foreach (var tab in now)
         {
-            foreach (Tab t in e.OldItems)
-                t.PropertyChanged -= OnTabPropertyChanged;
+            if (_watchedTabs.Add(tab))
+                tab.PropertyChanged += OnTabPropertyChanged;
         }
         RefreshTabs();
     }
@@ -284,6 +310,15 @@ public sealed partial class MainWindow : Window
             case nameof(Browser.PickingTrouble):
                 UpdateActiveWebViewState();
                 break;
+            case nameof(Browser.PeekTab):
+                RefreshPeek();
+                break;
+            case nameof(Browser.BookmarkConfirmation):
+                RefreshBookmarkToast();
+                break;
+            case nameof(Browser.DownloadsPanelOpen):
+                RefreshDownloads();
+                break;
         }
     }
 
@@ -319,11 +354,14 @@ public sealed partial class MainWindow : Window
 
     private void UpdateActiveWebViewState()
     {
+        var onScreen = _browser.PanesOnScreen.Select(t => t.Id).ToHashSet();
         foreach (var tab in _browser.Tabs)
         {
             if (tab.Host is WebView2TabHost host)
-                host.SetVisible(tab.Id == _browser.ActiveTabId);
+                host.SetVisible(tab.Id == _browser.ActiveTabId || onScreen.Contains(tab.Id));
         }
+        if (_browser.PeekTab?.Host is WebView2TabHost peekHost)
+            peekHost.SetVisible(true);
 
         var active = _browser.ActiveTab;
         ShowWakePicture(active);
@@ -391,25 +429,45 @@ public sealed partial class MainWindow : Window
     {
         var pinned = _browser.Tabs.Where(t => t.IsPinned).ToList();
         var loose = _browser.Tabs.Where(t => !t.IsPinned).ToList();
+        var foldersOn = _browser.PinFoldersEnabled;
+        var topPins = foldersOn ? pinned.Where(p => p.PinFolderId is null || _browser.PinFolders.All(f => f.Id != p.PinFolderId)).ToList() : pinned;
 
-        // Pinned squares
+        // Pinned squares (and, with folders on, the folders under them)
         PinnedWrapGrid.Children.Clear();
-        PinnedPanelHost.Visibility = pinned.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var pin in pinned)
+        PinnedPanelHost.Visibility = pinned.Count > 0 || (foldersOn && _browser.PinFolders.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        foreach (var pin in topPins)
         {
             PinnedWrapGrid.Children.Add(BuildPinSquare(pin));
         }
+        RefreshPinFolders(pinned);
 
-        // Sidebar tab rows
+        // Sidebar tab rows: with groups on, a group's tabs sit under its header and fold away
+        var rows = new List<FrameworkElement>();
+        var rowTabs = new List<Tab>();
+        var headed = new HashSet<Guid>();
+        foreach (var tab in loose)
+        {
+            var group = _browser.GroupsEnabled ? _browser.GroupById(tab.GroupId) : null;
+            if (group is not null && headed.Add(group.Id))
+                rows.Add(BuildGroupHeader(group));
+            if (group is { Collapsed: true } && tab.Id != _browser.ActiveTabId)
+                continue;
+            rows.Add(BuildTabRow(tab, group));
+            rowTabs.Add(tab);
+        }
+
         _syncingSelection = true;
         try
         {
-            SidebarTabsList.ItemsSource = loose.Select(BuildTabRow).ToList();
-            var activeIdx = loose.FindIndex(t => t.Id == _browser.ActiveTabId);
+            SidebarTabsList.ItemsSource = rows;
+            var activeIdx = rows.FindIndex(r => r.Tag is Tab t && t.Id == _browser.ActiveTabId);
             SidebarTabsList.SelectedIndex = activeIdx;
 
-            FloatingTabsList.ItemsSource = loose.Select(BuildTabRow).ToList();
-            FloatingTabsList.SelectedIndex = activeIdx;
+            var floatingRows = loose.Select(t => BuildTabRow(t, null)).ToList();
+            FloatingTabsList.ItemsSource = floatingRows;
+            FloatingTabsList.SelectedIndex = loose.FindIndex(t => t.Id == _browser.ActiveTabId);
         }
         finally
         {
@@ -459,10 +517,13 @@ public sealed partial class MainWindow : Window
         return border;
     }
 
-    private FrameworkElement BuildTabRow(Tab tab)
+    private FrameworkElement BuildTabRow(Tab tab, TabGroup? group = null)
     {
-        var selected = tab.Id == _browser.ActiveTabId;
-        var rowBg = selected
+        // A page in the split on screen reads as selected too.
+        var inSplit = _browser.ActiveSplit?.Contains(tab.Id) == true;
+        var selected = tab.Id == _browser.ActiveTabId || inSplit;
+        var picked = _picked.Contains(tab.Id);
+        var rowBg = selected || picked
             ? Application.Current.Resources["PaletteWashBrush"] as Brush
             : Application.Current.Resources["PaletteTransparentBrush"] as Brush;
         var inkBrush = Application.Current.Resources[selected ? "PaletteInkBrush" : "PaletteMutedBrush"] as Brush;
@@ -472,7 +533,10 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(8, 6, 6, 6),
             Background = rowBg,
             CornerRadius = new CornerRadius(8),
-            Tag = tab
+            Tag = tab,
+            Margin = new Thickness(group is null ? 0 : 12, 0, 0, 0),
+            BorderThickness = new Thickness(group is null ? 0 : 2, 0, 0, 0),
+            BorderBrush = group?.Colour is { } gc ? Palette.SpaceBrush(gc, _browser.Appearance) : Res("PaletteHairlineBrush")
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -483,7 +547,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(glyph, 0);
         grid.Children.Add(glyph);
 
-        var title = new TextBlock
+        FrameworkElement title = new TextBlock
         {
             Text = tab.Label,
             FontSize = 13,
@@ -492,6 +556,16 @@ public sealed partial class MainWindow : Window
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (tab.IsPrivate)
+        {
+            // A private tab is marked in the column.
+            var marked = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var mark = new FontIcon { Glyph = "\uE72E", FontSize = 10, Foreground = Application.Current.Resources["PaletteMutedBrush"] as Brush };
+            ToolTipService.SetToolTip(mark, "Private tab");
+            marked.Children.Add(mark);
+            marked.Children.Add(title);
+            title = marked;
+        }
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
@@ -530,6 +604,14 @@ public sealed partial class MainWindow : Window
             if (e.GetCurrentPoint(grid).Properties.IsMiddleButtonPressed)
             {
                 _browser.CloseTab(tab);
+                e.Handled = true;
+            }
+            else if (_browser.GroupsEnabled && !tab.IsPinned && !tab.IsPrivate && KeyInput.IsDown(VirtualKey.Control)
+                     && e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed)
+            {
+                // Ctrl+click picks tabs to make into a group together.
+                if (!_picked.Remove(tab.Id)) _picked.Add(tab.Id);
+                RefreshTabs();
                 e.Handled = true;
             }
         };
@@ -598,7 +680,9 @@ public sealed partial class MainWindow : Window
         {
             e.Data.SetText(tab.Id.ToString());
             e.Data.RequestedOperation = DataPackageOperation.Move;
+            BeginTabDrag();
         };
+        element.DropCompleted += (_, _) => EndTabDrag();
         element.DragOver += (_, e) => e.AcceptedOperation = DataPackageOperation.Move;
         element.Drop += async (_, e) =>
         {
@@ -607,6 +691,9 @@ public sealed partial class MainWindow : Window
             if (!Guid.TryParse(text, out var draggedId)) return;
             var from = _browser.Tabs.ToList().FindIndex(t => t.Id == draggedId);
             var to = _browser.Tabs.IndexOf(tab);
+            // A pin dropped on a pin of another folder (or the loose ones) goes where that pin is.
+            if (from >= 0 && _browser.Tabs[from] is { IsPinned: true } dragged && tab.IsPinned && dragged.PinFolderId != tab.PinFolderId)
+                _browser.MovePinToFolder(dragged, tab.PinFolderId);
             _browser.MoveTab(from, to);
         };
     }
@@ -649,13 +736,16 @@ public sealed partial class MainWindow : Window
     {
         var menu = new MenuFlyout();
 
-        var pinItem = new MenuFlyoutItem { Text = tab.IsPinned ? "Unpin Tab" : "Pin Tab" };
-        pinItem.Click += (_, _) =>
+        if (!tab.IsPrivate)
         {
-            if (tab.IsPinned) _browser.UnpinTab(tab);
-            else _browser.PinTab(tab);
-        };
-        menu.Items.Add(pinItem);
+            var pinItem = new MenuFlyoutItem { Text = tab.IsPinned ? "Unpin Tab" : "Pin Tab" };
+            pinItem.Click += (_, _) =>
+            {
+                if (tab.IsPinned) _browser.UnpinTab(tab);
+                else _browser.PinTab(tab);
+            };
+            menu.Items.Add(pinItem);
+        }
 
         if (tab.IsPinned)
         {
@@ -675,6 +765,11 @@ public sealed partial class MainWindow : Window
         var closeItem = new MenuFlyoutItem { Text = tab.IsPinned ? "Return to Home" : "Close Tab" };
         closeItem.Click += (_, _) => _browser.CloseTab(tab);
         menu.Items.Add(closeItem);
+
+        AddGroupItems(menu, tab);
+        AddPinFolderItems(menu, tab);
+        AddSplitItems(menu, tab);
+        AddBookmarkItem(menu, tab);
 
         return menu;
     }
@@ -696,8 +791,30 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>The page would swallow a drop, so a cover goes over it for as long as a tab is being dragged.</summary>
+    private void BeginTabDrag()
+    {
+        if (_browser.SplitViewEnabled) PageStageOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void EndTabDrag()
+    {
+        PageStageOverlay.Visibility = Visibility.Collapsed;
+        ShowEdgeHint(null);
+    }
+
+    private void OnSidebarDragItemsStarting(object sender, DragItemsStartingEventArgs e)
+    {
+        if (e.Items.Count == 1 && e.Items[0] is FrameworkElement { Tag: Tab tab })
+        {
+            e.Data.SetText(tab.Id.ToString());
+            BeginTabDrag();
+        }
+    }
+
     private void OnSidebarTabsReordered(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
+        EndTabDrag();
         if (sender.ItemsSource is not IEnumerable<object> items) return;
         var reordered = items.OfType<FrameworkElement>().Select(el => el.Tag).OfType<Tab>().ToList();
         var pinned = _browser.Tabs.Where(t => t.IsPinned).ToList();

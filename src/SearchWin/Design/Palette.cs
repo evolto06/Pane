@@ -97,6 +97,46 @@ public static class Palette
         (0.09, 0.09, 0.09, 0.07),
         (0.93, 0.93, 0.93, 0.10));
 
+    // Spaces (SPEC §4): the colour a space's icon wears and the faint wash it lays over the chrome.
+    // Index 0 is "none", the grey every space had before icons.
+    private static readonly (double R, double G, double B)[] SpaceRgb =
+    [
+        (0.45, 0.47, 0.52),
+        (0.26, 0.52, 0.96),
+        (0.20, 0.66, 0.45),
+        (0.96, 0.62, 0.20),
+        (0.90, 0.33, 0.40),
+        (0.62, 0.40, 0.90)
+    ];
+
+    public const int SpaceColourCount = 6;
+
+    private const double SpaceWashLight = 0.10;
+    private const double SpaceWashDark = 0.16;
+
+    public static int ClampSpaceColour(int colour) => Math.Clamp(colour, 0, SpaceRgb.Length - 1);
+
+    /// <summary>The full colour of a space's icon.</summary>
+    public static ColorPair SpaceTint(int colour)
+    {
+        var c = SpaceRgb[ClampSpaceColour(colour)];
+        return Tint((c.R, c.G, c.B), (c.R, c.G, c.B));
+    }
+
+    /// <summary>The faint wash a space lays over the column and frame. "None" washes nothing.</summary>
+    public static ColorPair SpaceWash(int colour)
+    {
+        var index = ClampSpaceColour(colour);
+        if (index == 0) return Transparent;
+        var c = SpaceRgb[index];
+        return Tint((c.R, c.G, c.B, SpaceWashLight), (c.R, c.G, c.B, SpaceWashDark));
+    }
+
+    /// <summary>The outline of the focused pane of a split.</summary>
+    public static readonly ColorPair PaneFocus = Tint(
+        (0.09, 0.09, 0.09, 0.55),
+        (0.93, 0.93, 0.93, 0.55));
+
     private static ColorPair Pair(double lightWhite, double darkWhite) =>
         new(FromWhite(lightWhite), FromWhite(darkWhite));
 
@@ -234,7 +274,18 @@ public static class Palette
         SetBrush(resources, "PaletteScrimBrush", Scrim.Resolve(dark));
         SetBrush(resources, "PaletteSelectionBrush", SelectionHighlight.Resolve(dark));
         SetBrush(resources, "PaletteTransparentBrush", Transparent.Resolve(dark));
+        SetBrush(resources, "PalettePaneFocusBrush", PaneFocus.Resolve(dark));
+        if (!resources.ContainsKey("PaletteSpaceWashBrush"))
+            SetBrush(resources, "PaletteSpaceWashBrush", Transparent.Resolve(dark));
     }
+
+    /// <summary>Sets the wash of the space on screen (a faint tint over the chrome, never the page).</summary>
+    public static void ApplySpace(ResourceDictionary resources, int colour, AppearanceMode mode) =>
+        SetBrush(resources, "PaletteSpaceWashBrush", SpaceWash(colour).Resolve(ResolveIsDark(mode)));
+
+    /// <summary>A brush in a space's colour, for its icon.</summary>
+    public static SolidColorBrush SpaceBrush(int colour, AppearanceMode mode) =>
+        new(SpaceTint(colour).Resolve(ResolveIsDark(mode)));
 
     private static void SetBrush(ResourceDictionary resources, string key, Color color)
     {

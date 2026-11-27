@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using SearchWin.Assets.Scripts;
+using SearchWin.Downloads;
 using SearchWin.Design;
 using SearchWin.Omnibox;
 using SearchWin.Shell;
@@ -35,6 +36,37 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
     {
         CreatedCount++;
         return new WebView2TabHost(tab, _browserAccessor(), _hostContainer, _dispatcher, GetEnvironmentAsync);
+    }
+
+    /// <summary>
+    /// A deleted space's profile goes with its sign-ins. WebView2 deletes a profile through a live
+    /// object, so a hidden page is opened on it just long enough to ask.
+    /// </summary>
+    public async void DeleteProfile(string name)
+    {
+        try
+        {
+            var env = await GetEnvironmentAsync();
+            var probe = new WebView2 { Visibility = Visibility.Collapsed };
+            _hostContainer.Children.Add(probe);
+            try
+            {
+                var options = env.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = name;
+                options.IsInPrivateModeEnabled = false;
+                await probe.EnsureCoreWebView2Async(env, options);
+                probe.CoreWebView2.Profile.Delete();
+            }
+            finally
+            {
+                _hostContainer.Children.Remove(probe);
+                probe.Close();
+            }
+        }
+        catch
+        {
+            // The data stays on disk and is simply unused.
+        }
     }
 
     private async Task<CoreWebView2Environment> GetEnvironmentAsync()
@@ -112,6 +144,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             Visibility = _browser.ActiveTabId == _tab.Id ? Visibility.Visible : Visibility.Collapsed
         };
 
+        _webView.GotFocus += (_, _) => _browser.PaneFocused(_tab);
         _container.Children.Add(_webView);
         _initTask = InitializeAsync();
     }
@@ -129,7 +162,18 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
         {
             _env = await _getEnv();
             if (_disposed) return;
-            await _webView.EnsureCoreWebView2Async(_env);
+            if (_tab.IsPrivate || _tab.ProfileName is not null)
+            {
+                // A space with sign-ins of its own, or a private tab: a profile of its own.
+                var options = _env.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = _tab.ProfileName ?? ProfilePolicy.PrivateName;
+                options.IsInPrivateModeEnabled = _tab.IsPrivate;
+                await _webView.EnsureCoreWebView2Async(_env, options);
+            }
+            else
+            {
+                await _webView.EnsureCoreWebView2Async(_env);
+            }
             if (_disposed) return;
 
             _core = _webView.CoreWebView2;
@@ -157,7 +201,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             // (Ctrl+P, Ctrl+R, Alt+Left, ...) are turned off to avoid running a command twice.
             _core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             ApplyColorScheme(_browser.Appearance);
-            await _scripts.InstallAllAsync(this, _browser.Blocker, _browser.Veils);
+            await _scripts.InstallAllAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.GetOrganizing);
             if (_disposed) return;
 
             if (_queuedUrl is not null)
@@ -191,7 +235,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 
     private async Task RefreshScriptsSafeAsync()
     {
-        try { await _scripts.RefreshAsync(this, _browser.Blocker, _browser.Veils); }
+        try { await _scripts.RefreshAsync(this, _browser.Blocker, _browser.Veils, _browser.PeekEnabled, _browser.GetOrganizing); }
         catch { }
     }
 
@@ -237,7 +281,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
         }
 
         var headers = $"Content-Type: {page.ContentType}\r\nCache-Control: no-store\r\n" +
-                      $"Content-Security-Policy: {InternalPageServer.ContentSecurityPolicy}";
+                      $"Content-Security-Policy: {InternalPageServer.PolicyFor(uri)}";
         args.Response = env.CreateWebResourceResponse(new MemoryStream(page.Body).AsRandomAccessStream(), 200, "OK", headers);
     }
 
@@ -348,7 +392,7 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 
     private async void OnFaviconChanged(CoreWebView2 sender, object args)
     {
-        if (string.IsNullOrWhiteSpace(sender.FaviconUri)) return;
+        if (string.IsNullOrWhiteSpace(sender.FaviconUri) || _tab.IsPrivate) return;
         try
         {
             // Keep a local PNG per host so restored tabs show their icon without touching the network.
@@ -426,6 +470,15 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             _downloads = Math.Max(0, _downloads - 1);
             _dispatcher.TryEnqueue(() => _tab.IsDownloading = _downloads > 0);
         };
+
+        // With the downloads list on, the file goes to the Downloads folder (or the space's own) and
+        // the browser shows it itself; with it off WebView2 handles it as before.
+        if (!_browser.DownloadsEnabled) return;
+        var suggested = System.IO.Path.GetFileName(args.ResultFilePath ?? "");
+        var path = _browser.DownloadPathFor(_tab, string.IsNullOrWhiteSpace(suggested) ? "download" : suggested);
+        args.ResultFilePath = path;
+        args.Handled = true;
+        _browser.TrackDownload(_tab, new WebView2Download(op), path);
     }
 
     // ---- messages from page scripts ----
@@ -448,6 +501,22 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
                 _dispatcher.TryEnqueue(() =>
                 {
                     var state = _browser.HandleSettingsMessage(clone);
+                    if (_core is not null && !_disposed) _core.PostWebMessageAsJson(state);
+                });
+                return;
+            }
+
+            // So do the History and Bookmarks pages, each only for itself.
+            if (type is "history" or "bookmarks")
+            {
+                Uri.TryCreate(args.Source, UriKind.Absolute, out var from);
+                if (!InternalPagePolicy.MayTalkAs(type, from)) return;
+                var message = root.Clone();
+                _dispatcher.TryEnqueue(() =>
+                {
+                    var state = type == "history"
+                        ? _browser.HandleHistoryMessage(message)
+                        : _browser.HandleBookmarksMessage(message);
                     if (_core is not null && !_disposed) _core.PostWebMessageAsJson(state);
                 });
                 return;
@@ -549,6 +618,32 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
         catch { }
     }
 
+    /// <summary>Cookies and site data of this profile go (the last private tab closing).</summary>
+    public void WipeSiteData()
+    {
+        if (_core is null || _disposed) return;
+        try
+        {
+            _core.CookieManager.DeleteAllCookies();
+            _ = _core.Profile.ClearBrowsingDataAsync();
+        }
+        catch
+        {
+            // The InPrivate profile is dropped with its last page anyway.
+        }
+    }
+
+    /// <summary>Puts the page into a pane of the layout grid, or gives it the whole stage.</summary>
+    public void Place(int row, int column, Thickness margin, int span = 1)
+    {
+        if (_disposed) return;
+        Microsoft.UI.Xaml.Controls.Grid.SetRow(_webView, row);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumn(_webView, column);
+        Microsoft.UI.Xaml.Controls.Grid.SetRowSpan(_webView, span);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumnSpan(_webView, span);
+        _webView.Margin = margin;
+    }
+
     public async Task SuspendAsync()
     {
         if (_core is null || _disposed) return;
@@ -637,4 +732,41 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             _webView.Close();
         });
     }
+}
+
+/// <summary>One WebView2 download, as the downloads list sees it.</summary>
+public sealed class WebView2Download : IDownloadOperation
+{
+    private readonly CoreWebView2DownloadOperation _op;
+
+    public WebView2Download(CoreWebView2DownloadOperation op)
+    {
+        _op = op;
+        _op.BytesReceivedChanged += (_, _) => Changed?.Invoke();
+        _op.StateChanged += (_, _) => Changed?.Invoke();
+    }
+
+    public event Action? Changed;
+
+    public string Url => _op.Uri;
+    public string ResultFilePath => _op.ResultFilePath;
+    public long BytesReceived => (long)_op.BytesReceived;
+    public long? TotalBytes => _op.TotalBytesToReceive is { } total && total > 0 ? (long)total : null;
+    public bool CanResume => _op.CanResume;
+
+    public DownloadState State => _op.State switch
+    {
+        CoreWebView2DownloadState.Completed => DownloadState.Completed,
+        CoreWebView2DownloadState.Interrupted => _op.InterruptReason switch
+        {
+            CoreWebView2DownloadInterruptReason.UserPaused => DownloadState.Paused,
+            CoreWebView2DownloadInterruptReason.UserCanceled => DownloadState.Cancelled,
+            _ => DownloadState.Failed
+        },
+        _ => DownloadState.InProgress
+    };
+
+    public void Pause() { try { _op.Pause(); } catch { } }
+    public void Resume() { try { _op.Resume(); } catch { } }
+    public void Cancel() { try { _op.Cancel(); } catch { } }
 }

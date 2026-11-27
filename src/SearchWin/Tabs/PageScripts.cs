@@ -26,12 +26,15 @@ public static class PageScripts
     private const string SheetsMark = "/*__SHEETS__*/";
     private const string MarksMark = "/*__MARKS__*/";
 
-    public static string Keys(string nonce) =>
+    public static string Keys(string nonce, Func<string, bool>? featureOn = null) =>
         ScriptLoader.Load("page_keys.js")
-            .Replace("__TABLE__", JsonSerializer.Serialize(Commands.BridgeNames()))
+            .Replace("__TABLE__", JsonSerializer.Serialize(Commands.BridgeNames(featureOn)))
             .Replace("__NONCE__", nonce);
 
     public static string Dirty(string nonce) => ScriptLoader.Load("dirty.js").Replace("__NONCE__", nonce);
+
+    /// <summary>Shift-click on a link opens the peek panel (registered only while Peek is on).</summary>
+    public static string Peek(string nonce) => ScriptLoader.Load("peek.js").Replace("__NONCE__", nonce);
 
     public static string Media(string nonce) => ScriptLoader.Load("media_state.js").Replace("__NONCE__", nonce);
 
@@ -83,7 +86,8 @@ public sealed class ScriptSlot
         try
         {
             if (_content == script) return;
-            var next = await sink.AddDocumentCreatedAsync(script);
+            // An empty script means "nothing registered": the old one goes and no new one is added.
+            var next = script.Length == 0 ? null : await sink.AddDocumentCreatedAsync(script);
             if (_id is not null) sink.RemoveDocumentCreated(_id);
             _id = next;
             _content = script;
@@ -103,26 +107,32 @@ public sealed class PageScriptSet
 {
     private readonly ScriptSlot _shield = new();
     private readonly ScriptSlot _curtain = new();
+    private readonly ScriptSlot _peek = new();
+    private readonly ScriptSlot _keys = new();
 
     public string Nonce { get; } = Guid.NewGuid().ToString("N");
 
     public async Task InstallFixedAsync(IDocumentScriptSink sink)
     {
-        await sink.AddDocumentCreatedAsync(PageScripts.Keys(Nonce));
         await sink.AddDocumentCreatedAsync(PageScripts.Dirty(Nonce));
         await sink.AddDocumentCreatedAsync(PageScripts.Media(Nonce));
         await sink.AddDocumentCreatedAsync(PageScripts.Picker(Nonce));
     }
 
-    public async Task RefreshAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain)
+    /// <param name="features">Which Phase 3 features are on; the keys of the others are left to the page.</param>
+    public async Task RefreshAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain, bool peek = false,
+        Func<string, bool>? features = null)
     {
+        await _keys.SetAsync(sink, PageScripts.Keys(Nonce, features));
         await _shield.SetAsync(sink, PageScripts.Shield(shield));
         await _curtain.SetAsync(sink, PageScripts.Curtain(curtain));
+        await _peek.SetAsync(sink, peek ? PageScripts.Peek(Nonce) : "");
     }
 
-    public async Task InstallAllAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain)
+    public async Task InstallAllAsync(IDocumentScriptSink sink, ShieldPolicy shield, CurtainStore curtain, bool peek = false,
+        Func<string, bool>? features = null)
     {
         await InstallFixedAsync(sink);
-        await RefreshAsync(sink, shield, curtain);
+        await RefreshAsync(sink, shield, curtain, peek, features);
     }
 }

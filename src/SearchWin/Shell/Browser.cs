@@ -134,7 +134,11 @@ public sealed partial class Browser : ObservableObject, IDisposable
         _settingsStore = new SettingsStore(root);
         _sessionStore = new SessionStore(root);
         _pinsStore = new PinsStore(root);
-        _historyStore = new HistoryStore(root);
+        _pinFoldersStore = new PinFoldersStore(root);
+        _spacesStore = new SpacesStore(root);
+        _bookmarksStore = new BookmarksStore(root);
+        // History is read on a pool thread: opening the browser never waits for a long file.
+        _historyStore = new HistoryStore(root, deferLoad: true);
 
         _isSidebar = _settingsStore.Current.Sidebar;
         _columnWidth = Math.Clamp(_settingsStore.Current.ColumnWidth, Metrics.ColumnMinWidth, Metrics.ColumnMaxWidth);
@@ -143,123 +147,38 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
         Blocker = new ShieldPolicy(_settingsStore.Current, _settingsStore.Save);
         Veils = new CurtainStore(root);
-        Sleeper = new SleepManager(() => Tabs.ToList(), () => ActiveTabId, () => Settings.TabSleep, clock);
+        Sleeper = new SleepManager(() => Tabs.ToList(), () => ActiveTabId, () => Settings.TabSleep, clock, VisibleSplitIds);
         Blocker.Changed += RefreshAllPageScripts;
         Veils.Changed += OnVeilsChanged;
         PrepareShield();
 
         _faviconCache = new FaviconCache(root);
+        LoadSpaces();
         _debounceTimer = new Timer(_ => FlushOnUiThread(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     /// <summary>
-    /// Restores the last session (tabs + pins). Only the selected tab creates a WebView2 host.
+    /// Restores the last session (tabs + pins) of the space that was in front. Only the selected tab
+    /// creates a WebView2 host.
     /// </summary>
-    public void RestoreSession()
-    {
-        _restoring = true;
-        try
-        {
-            var saved = _sessionStore.Read(SessionStore.FirstSpaceId);
-            var pinsData = _pinsStore.Read();
-            var spacePins = pinsData.BySpace.GetValueOrDefault(SessionStore.FirstSpaceId) ?? [];
-
-            Tabs.Clear();
-            var bySavedIndex = new Dictionary<int, Tab>();
-
-            for (var i = 0; i < saved.Tabs.Count; i++)
-            {
-                var entry = saved.Tabs[i];
-                if (!Uri.TryCreate(entry.Url, UriKind.Absolute, out var savedUri) ||
-                    string.Equals(entry.Url, "about:blank", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                Uri? homeUri = null;
-                if (!string.IsNullOrWhiteSpace(entry.Home) && Uri.TryCreate(entry.Home, UriKind.Absolute, out var parsedHome))
-                    homeUri = parsedHome;
-
-                var tab = new Tab
-                {
-                    PinLetter = entry.Pin,
-                    PinId = entry.Pin is null ? null : entry.PinId,
-                    Home = homeUri ?? (entry.Pin is not null ? savedUri : null),
-                    Muted = entry.Muted,
-                    GroupId = entry.GroupId
-                };
-                tab.Restore(savedUri, entry.Title, entry.Name);
-                tab.Favicon = _faviconCache.Lookup(savedUri.Host)?.AbsoluteUri;
-                if (entry.Pin is not null)
-                    tab.PinTitle = entry.Title;
-                if (entry.Touched is { } touched)
-                    tab.Touch(touched > DateTimeOffset.UtcNow ? DateTimeOffset.UtcNow : touched);
-
-                Tabs.Add(tab);
-                bySavedIndex[i] = tab;
-            }
-
-            // Reconcile any pins from pins.json missing from session.json
-            foreach (var pinDef in spacePins)
-            {
-                var existing = Tabs.FirstOrDefault(t => t.PinId == pinDef.Id)
-                    ?? Tabs.FirstOrDefault(t => t.IsPinned && t.PinId is null && t.PinLetter == pinDef.Letter);
-                if (existing is not null)
-                {
-                    existing.PinId = pinDef.Id;
-                    existing.PinLetter = pinDef.Letter;
-                    existing.Name = pinDef.Name;
-                    existing.PinTitle = pinDef.Title;
-                    if (Uri.TryCreate(pinDef.Home, UriKind.Absolute, out var pinHome))
-                        existing.Home = pinHome;
-                }
-                else if (Uri.TryCreate(pinDef.Home, UriKind.Absolute, out var pinHome))
-                {
-                    var pinTab = new Tab
-                    {
-                        PinLetter = pinDef.Letter,
-                        PinId = pinDef.Id,
-                        Home = pinHome,
-                        PinTitle = pinDef.Title
-                    };
-                    pinTab.Restore(pinHome, pinDef.Title, pinDef.Name);
-                    pinTab.Favicon = _faviconCache.Lookup(pinHome.Host)?.AbsoluteUri;
-                    Tabs.Insert(Tabs.Count(t => t.IsPinned), pinTab);
-                }
-            }
-
-            if (Tabs.Count == 0)
-            {
-                var blank = new Tab();
-                Tabs.Add(blank);
-                Select(blank, writeSession: false);
-                return;
-            }
-
-            Tab? front = null;
-            if (saved.Active >= 0 && bySavedIndex.TryGetValue(saved.Active, out var activeByIndex))
-            {
-                front = activeByIndex;
-            }
-            front ??= Tabs.FirstOrDefault(t => !t.IsPinned) ?? Tabs[0];
-
-            Select(front, writeSession: false);
-        }
-        finally
-        {
-            _restoring = false;
-        }
-    }
+    public void RestoreSession() => LoadSpaceTabs(CurrentSpaceId, null);
 
     public void Select(Tab tab, bool writeSession = true)
     {
         if (!Tabs.Contains(tab))
             return;
 
+        if (PeekTab is not null)
+            ClosePeek();
+
+        var splitBefore = ActiveSplit?.Id;
+
         if (ActiveTab is not null && ActiveTab.Id != tab.Id)
         {
             ActiveTab.Touch();
-            ActiveTab.Host?.SetBackground(true);
+            // A page beside this one in a split stays on screen, so it stays at normal memory.
+            if (ActiveSplit is null || !ActiveSplit.Contains(tab.Id))
+                ActiveTab.Host?.SetBackground(true);
         }
 
         ActiveTab = tab;
@@ -280,6 +199,18 @@ public sealed partial class Browser : ObservableObject, IDisposable
             host.SetBackground(false);
             tab.IsSuspended = false;
         }
+
+        // A tab in a split: the others stay on screen beside it, and it becomes the focused pane.
+        if (ActiveSplit is { } split)
+        {
+            split.Focused = tab.Id;
+            EnsureSplitHosts(split);
+            OnSplitShapeChanged();
+        }
+        else if (splitBefore is not null)
+        {
+            OnSplitShapeChanged(); // left the split: the stage goes back to one page
+        }
         RefreshHereVeils();
 
         OnPropertyChanged(nameof(IsFieldVisible));
@@ -292,7 +223,10 @@ public sealed partial class Browser : ObservableObject, IDisposable
         if (tab.Host is { } existing)
             return existing;
 
+        tab.SpaceId ??= CurrentSpaceId;
+        tab.ProfileName = ProfileFor(tab).Name;
         var host = _hostFactory.CreateHost(tab);
+        if (tab.IsPrivate) _lastPrivateHost = host;
         tab.AttachHost(host, navigatePending: true);
         return host;
     }
@@ -302,7 +236,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
         if (url is null)
         {
             // Reuse trailing blank tab if already present and not asked for explicit index
-            var existingBlank = Tabs.LastOrDefault(t => t.IsBlank);
+            var existingBlank = Tabs.LastOrDefault(t => t.IsBlank && !t.IsPrivate);
             if (existingBlank is not null)
             {
                 Select(existingBlank);
@@ -356,7 +290,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
         if (target is not null && !InternalPagePolicy.AllowsNavigation(target, opener.Url, browserInitiated: false))
             return null;
 
-        var tab = new Tab { OpenerId = opener.Id };
+        var tab = new Tab { OpenerId = opener.Id, IsPrivate = opener.IsPrivate, SpaceId = opener.SpaceId };
         if (target is not null)
             tab.Restore(target, Address.Pretty(target));
 
@@ -384,6 +318,11 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void CloseFront()
     {
+        if (IsPeekOpen)
+        {
+            ClosePeek();
+            return;
+        }
         if (IsOmniboxOpen && ActiveTab is { IsBlank: false })
         {
             DismissOmnibox();
@@ -432,30 +371,44 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
         if (Tabs.Count == 1)
         {
-            if (tab.IsBlank)
+            if (tab.IsBlank && !tab.IsPrivate)
             {
                 RequestCloseWindow?.Invoke();
                 return;
             }
 
             PushClosedGhost(tab, 0);
+            ReleasePrivateTab(tab);
+            ReleaseFromSplit(tab);
             tab.Host?.Dispose();
-            var fresh = new Tab();
+            var fresh = new Tab { SpaceId = CurrentSpaceId };
             Tabs[0] = fresh;
+            DropEmptyGroups();
             Select(fresh);
             return;
         }
 
         PushClosedGhost(tab, index);
         var closingActive = ActiveTab?.Id == tab.Id;
+        ReleasePrivateTab(tab);
+        // The page beside it in a split takes its space (and the focus, if it had it).
+        var inheritor = ReleaseFromSplit(tab);
         tab.Host?.Dispose();
         Tabs.RemoveAt(index);
+        DropEmptyGroups();
 
         if (closingActive)
         {
-            // Select neighbor below, or above if it was the last tab.
-            var nextIndex = Math.Min(index, Tabs.Count - 1);
-            Select(Tabs[nextIndex]);
+            if (inheritor is not null && Tabs.Contains(inheritor))
+            {
+                Select(inheritor);
+            }
+            else
+            {
+                // Select neighbor below, or above if it was the last tab.
+                var nextIndex = Math.Min(index, Tabs.Count - 1);
+                Select(Tabs[nextIndex]);
+            }
         }
         else
         {
@@ -465,6 +418,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     private void PushClosedGhost(Tab tab, int index)
     {
+        if (tab.IsPrivate) return; // Ctrl+Shift+T never brings a private page back
         var url = tab.PendingUrl ?? tab.Url;
         if (url is null) return;
 
@@ -497,13 +451,16 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void PinTab(Tab tab)
     {
-        if (!Tabs.Contains(tab) || tab.IsPinned)
+        if (!Tabs.Contains(tab) || tab.IsPinned || tab.IsPrivate)
             return;
 
         var currentUrl = tab.PendingUrl ?? tab.Url;
         if (currentUrl is null)
             return;
 
+        // A pin is not a group member, and a split's page can't be pinned.
+        RemoveFromGroup(tab);
+        ReleaseFromSplit(tab);
         tab.PinLetter = tab.Monogram;
         tab.PinId ??= Guid.NewGuid();
         tab.Home = currentUrl;
@@ -528,6 +485,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
         tab.PinLetter = null;
         tab.PinId = null;
+        tab.PinFolderId = null;
         tab.Home = null;
         tab.PinTitle = null;
         tab.NotifyPinChanged();
@@ -598,14 +556,15 @@ public sealed partial class Browser : ObservableObject, IDisposable
         tab.Favicon = _faviconCache.Lookup(url.Host)?.AbsoluteUri;
         tab.FailureMessage = null;
         tab.FailedAt = null;
-        _historyStore.RecordVisit(url, tab.Title);
+        if (!tab.IsPrivate)
+            _historyStore.RecordVisit(url, tab.Title);
         RememberSession();
     }
 
     public void OnTitleChanged(Tab tab, string title)
     {
         tab.Title = title;
-        if (tab.Url is { } url)
+        if (tab.Url is { } url && !tab.IsPrivate)
             _historyStore.Retitle(url, title);
         RememberSession();
     }
@@ -723,6 +682,15 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
         var openTabs = GetOpenTabSuggestions(trimmed, includeActive: false, limit: 6);
         var historyMatches = _historyStore.Suggestions(trimmed, limit: 6);
+        var bookmarkMatches = GetBookmarkSuggestions(trimmed, limit: 3);
+
+        // Bookmarks lead (when they are on), then history; open tabs and the search fall in after.
+        foreach (var b in bookmarkMatches)
+        {
+            if (combined.Count >= 6) break;
+            if (seen.Add(HistoryStore.Identity(b.Url)))
+                combined.Add(b);
+        }
 
         // Rank open tabs and history matches into top 6
         foreach (var h in historyMatches)
@@ -1061,6 +1029,21 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void HandleEscape()
     {
+        if (IsPeekOpen)
+        {
+            ClosePeek();
+            return;
+        }
+        if (BookmarkConfirmation is not null)
+        {
+            BookmarkConfirmation = null;
+            return;
+        }
+        if (DownloadsPanelOpen)
+        {
+            DownloadsPanelOpen = false;
+            return;
+        }
         if (HiddenPanelOpen)
         {
             HiddenPanelOpen = false;
@@ -1130,17 +1113,21 @@ public sealed partial class Browser : ObservableObject, IDisposable
         {
             _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
             var shape = BuildSessionShape();
-            _sessionStore.Write(shape, SessionStore.FirstSpaceId);
+            _sessionStore.Write(shape, CurrentSpaceId);
         }
     }
 
     public SessionShape BuildSessionShape()
     {
         var entries = new List<SessionEntry>();
+        var entryIndex = new Dictionary<Guid, int>();
         var activeIdx = -1;
 
         foreach (var tab in Tabs)
         {
+            if (tab.IsPrivate)
+                continue; // a private tab is never written down
+
             var url = tab.PendingUrl ?? tab.Url;
             if (url is null)
                 continue;
@@ -1148,6 +1135,7 @@ public sealed partial class Browser : ObservableObject, IDisposable
             if (tab.Id == ActiveTabId)
                 activeIdx = entries.Count;
 
+            entryIndex[tab.Id] = entries.Count;
             entries.Add(new SessionEntry
             {
                 Url = Address.Format(url),
@@ -1162,10 +1150,18 @@ public sealed partial class Browser : ObservableObject, IDisposable
             });
         }
 
+        // Written whether or not groups and split view are on, so turning them off loses nothing.
+        var groups = Groups
+            .Where(g => entries.Any(e => e.GroupId == g.Id))
+            .Select(g => new SessionGroup { Id = g.Id, Name = g.Name, Collapsed = g.Collapsed, Colour = g.Colour })
+            .ToList();
+
         return new SessionShape
         {
             Tabs = entries,
-            Active = activeIdx < 0 ? 0 : activeIdx
+            Active = activeIdx < 0 ? 0 : activeIdx,
+            Groups = groups.Count == 0 ? null : groups,
+            Splits = BuildSplits(entryIndex)
         };
     }
 
@@ -1181,16 +1177,18 @@ public sealed partial class Browser : ObservableObject, IDisposable
                 Home = Address.Format(t.Home ?? t.PendingUrl ?? t.Url!),
                 Title = t.PinTitle ?? t.Title,
                 Name = t.Name,
+                Folder = t.PinFolderId,
                 Titled = t.PinTitle is not null ? true : null
             })
             .ToList();
 
         if (list.Count > 0)
-            data.BySpace[SessionStore.FirstSpaceId] = list;
+            data.BySpace[CurrentSpaceId] = list;
         else
-            data.BySpace.Remove(SessionStore.FirstSpaceId);
+            data.BySpace.Remove(CurrentSpaceId);
 
         _pinsStore.Write(data);
+        _pinFoldersStore.Write(CurrentSpaceId, PinFolders);
     }
 
     public void Dispose()
@@ -1199,7 +1197,12 @@ public sealed partial class Browser : ObservableObject, IDisposable
         FlushSession();
         _disposed = true;
         _debounceTimer.Dispose();
+        ClosePeek();
+        // The private profile is wiped with the window.
+        if (Tabs.FirstOrDefault(t => t.IsPrivate) is { } lastPrivate)
+            (lastPrivate.Host ?? _lastPrivateHost)?.WipeSiteData();
         foreach (var tab in Tabs)
             tab.Host?.Dispose();
+        _historyStore.Dispose();
     }
 }

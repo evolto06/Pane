@@ -10,12 +10,20 @@
         x:Name="RootGrid"
         Background="{StaticResource PaletteFrameBrush}"
         KeyDown="OnRootKeyDown"
-        PointerPressed="OnRootPointerPressed">
+        PointerPressed="OnRootPointerPressed"
+        PointerWheelChanged="OnRootPointerWheel">
 
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TitleBarRow" Height="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+
+        <!-- A space's color, laid faintly over the frame and the column (never the page) -->
+        <Border
+            x:Name="SpaceWashLayer"
+            Grid.RowSpan="2"
+            IsHitTestVisible="False"
+            Background="{StaticResource PaletteSpaceWashBrush}" />
 
         <!-- Custom Title Bar / Top Tab Strip -->
         <Grid Grid.Row="0" Height="36">
@@ -80,12 +88,13 @@
             <Grid
                 x:Name="SidebarContainer"
                 Grid.Column="0"
-                Background="{StaticResource PaletteFrameBrush}"
+                Background="{StaticResource PaletteTransparentBrush}"
                 Padding="10,4,6,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
@@ -119,7 +128,16 @@
                     Grid.Row="1"
                     Margin="0,0,0,8"
                     Visibility="Collapsed">
-                    <VariableSizedWrapGrid x:Name="PinnedWrapGrid" Orientation="Horizontal" MaximumRowsOrColumns="5" />
+                    <StackPanel Spacing="4">
+                        <VariableSizedWrapGrid
+                            x:Name="PinnedWrapGrid"
+                            Orientation="Horizontal"
+                            MaximumRowsOrColumns="5"
+                            AllowDrop="True"
+                            DragOver="OnPinnedAreaDragOver"
+                            Drop="OnPinnedAreaDrop" />
+                        <StackPanel x:Name="PinFoldersPanel" Spacing="4" />
+                    </StackPanel>
                 </Grid>
 
                 <!-- Tab List -->
@@ -128,7 +146,9 @@
                     Grid.Row="2"
                     SelectionMode="Single"
                     CanReorderItems="True"
+                    CanDragItems="True"
                     AllowDrop="True"
+                    DragItemsStarting="OnSidebarDragItemsStarting"
                     DragItemsCompleted="OnSidebarTabsReordered"
                     SelectionChanged="OnSidebarSelectionChanged"
                     Padding="0"
@@ -144,8 +164,17 @@
                     </ListView.ItemContainerStyle>
                 </ListView>
 
+                <!-- Spaces: one icon each, at the bottom of the column (only while spaces are on) -->
+                <StackPanel
+                    x:Name="SpacesRow"
+                    Grid.Row="3"
+                    Orientation="Horizontal"
+                    Spacing="2"
+                    Margin="0,6,0,0"
+                    Visibility="Collapsed" />
+
                 <!-- Bottom Actions: New Tab + Settings -->
-                <Grid Grid.Row="3" Margin="0,8,0,0">
+                <Grid Grid.Row="4" Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -210,6 +239,25 @@
                 BorderThickness="1">
 
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Bookmarks bar (optional, off by default) -->
+                    <Border
+                        x:Name="BookmarksBarHost"
+                        Grid.Row="0"
+                        Visibility="Collapsed"
+                        Padding="8,4"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="0,0,0,1">
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="BookmarksBarPanel" Orientation="Horizontal" Spacing="2" />
+                        </ScrollViewer>
+                    </Border>
+
+                    <Grid x:Name="PageStage" Grid.Row="1">
                     <!-- WebView2 Host Layer -->
                     <Grid x:Name="WebViewHostContainer" />
 
@@ -404,6 +452,71 @@
                         BorderThickness="1">
                         <TextBlock x:Name="PickingText" FontSize="12" Foreground="{StaticResource PaletteMutedBrush}" Text="Click what to hide. ↑ ↓ widen or narrow, Esc to finish." />
                     </Border>
+
+                    <!-- Bookmarked: where to keep it, or take it back -->
+                    <Border
+                        x:Name="BookmarkToast"
+                        Visibility="Collapsed"
+                        Width="320"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,12,0"
+                        CornerRadius="12"
+                        Background="{StaticResource PaletteGroundBrush}"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="8" Padding="14">
+                            <TextBlock Text="Bookmarked" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
+                            <TextBlock x:Name="BookmarkToastTitle" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{StaticResource PaletteMutedBrush}" />
+                            <ComboBox
+                                x:Name="BookmarkFolderBox"
+                                Header="Folder"
+                                HorizontalAlignment="Stretch"
+                                SelectionChanged="OnBookmarkFolderChanged" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Done" Click="OnBookmarkDoneClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteWashBrush}" Foreground="{StaticResource PaletteInkBrush}" BorderThickness="0" />
+                                <Button Content="Remove bookmark" Click="OnBookmarkRemoveClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteTransparentBrush}" Foreground="{StaticResource PaletteMutedBrush}" BorderThickness="0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Downloads (Ctrl+Shift+J) -->
+                    <Border
+                        x:Name="DownloadsPanel"
+                        Visibility="Collapsed"
+                        Width="400"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,12,0"
+                        CornerRadius="12"
+                        Background="{StaticResource PaletteGroundBrush}"
+                        BorderBrush="{StaticResource PaletteHairlineBrush}"
+                        BorderThickness="1">
+                        <StackPanel Spacing="8" Padding="14">
+                            <Grid>
+                                <TextBlock Text="Downloads" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PaletteInkBrush}" />
+                                <Button Click="OnDownloadsCloseClick" HorizontalAlignment="Right" Padding="6" Background="{StaticResource PaletteTransparentBrush}" BorderThickness="0" ToolTipService.ToolTip="Close (Esc)">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{StaticResource PaletteMutedBrush}" />
+                                </Button>
+                            </Grid>
+                            <TextBlock x:Name="DownloadsEmpty" Text="Nothing downloaded yet." FontSize="13" Foreground="{StaticResource PaletteMutedBrush}" />
+                            <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="DownloadRows" Spacing="0" />
+                            </ScrollViewer>
+                            <Button x:Name="DownloadsClear" Content="Clear finished" Click="OnDownloadsClearClick" Padding="12,6" CornerRadius="8" Background="{StaticResource PaletteTransparentBrush}" Foreground="{StaticResource PaletteMutedBrush}" BorderThickness="0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Catches a tab being dragged over the page (the page itself would swallow the drop) -->
+                    <Grid
+                        x:Name="PageStageOverlay"
+                        Visibility="Collapsed"
+                        Background="{StaticResource PaletteTransparentBrush}"
+                        AllowDrop="True"
+                        DragOver="OnStageDragOver"
+                        DragLeave="OnStageDragLeave"
+                        Drop="OnStageDrop" />
+                    </Grid>
                 </Grid>
             </Border>
 

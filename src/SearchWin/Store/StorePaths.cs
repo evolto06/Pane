@@ -16,6 +16,9 @@ public static class StorePaths
         WriteIndented = true
     };
 
+    /// <summary>The same, written without indentation: for the long files (history) that are read at launch.</summary>
+    public static readonly JsonSerializerOptions CompactJsonOptions = new(JsonOptions) { WriteIndented = false };
+
     public static string DefaultRootFolder()
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -99,9 +102,11 @@ public static class AtomicFile
         }
     }
 
-    public static void WriteJson<T>(string filePath, T value)
+    public static void WriteJson<T>(string filePath, T value) => WriteJson(filePath, value, StorePaths.JsonOptions);
+
+    public static void WriteJson<T>(string filePath, T value, JsonSerializerOptions options)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, StorePaths.JsonOptions);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, options);
         WriteAllBytes(filePath, bytes);
     }
 }

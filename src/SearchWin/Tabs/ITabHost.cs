@@ -47,10 +47,18 @@ public interface ITabHost : IDisposable
 
     bool CanGoBackNow => false;
     bool CanGoForwardNow => false;
+
+    // Phase 3.
+
+    /// <summary>Wipes the cookies and site data of the host's profile (the last private tab closing).</summary>
+    void WipeSiteData() { }
 }
 
 public interface ITabHostFactory
 {
     int CreatedCount { get; }
     ITabHost CreateHost(Tab tab);
+
+    /// <summary>Removes a space's own profile and the data in it (the space was deleted).</summary>
+    void DeleteProfile(string name) { }
 }

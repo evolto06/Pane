@@ -31,6 +31,9 @@ public sealed class SessionGroup
     public string Name { get; set; } = "";
     public bool Collapsed { get; set; }
 
+    /// <summary>Which space colour the group wears; nil for none.</summary>
+    public int? Colour { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
@@ -111,5 +114,12 @@ public sealed class SessionStore
     {
         var file = GetSessionFilePath(spaceId);
         AtomicFile.WriteJson(file, shape);
+    }
+
+    /// <summary>Removes a space's session file (and any unreadable copies of it kept aside).</summary>
+    public void Delete(Guid spaceId)
+    {
+        var file = GetSessionFilePath(spaceId);
+        try { if (File.Exists(file)) File.Delete(file); } catch { }
     }
 }

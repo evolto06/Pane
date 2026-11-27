@@ -70,16 +70,23 @@ public sealed class SleepManager
     private readonly Func<Guid?> _activeId;
     private readonly Func<SleepPace> _pace;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Func<IReadOnlyCollection<Guid>>? _alsoVisible;
 
     public bool LowMemory { get; set; }
 
-    public SleepManager(Func<IReadOnlyList<Tab>> tabs, Func<Guid?> activeId, Func<SleepPace> pace, Func<DateTimeOffset>? clock = null)
+    /// <param name="alsoVisible">Other tabs on screen with the active one (the panes of a split).</param>
+    public SleepManager(Func<IReadOnlyList<Tab>> tabs, Func<Guid?> activeId, Func<SleepPace> pace,
+        Func<DateTimeOffset>? clock = null, Func<IReadOnlyCollection<Guid>>? alsoVisible = null)
     {
         _tabs = tabs;
         _activeId = activeId;
         _pace = pace;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _alsoVisible = alsoVisible;
     }
+
+    private bool IsVisible(Tab tab) =>
+        tab.Id == _activeId() || (_alsoVisible?.Invoke().Contains(tab.Id) ?? false);
 
     public TimeSpan CurrentWait => SleepPolicy.Wait(_pace(), LowMemory);
 
@@ -95,7 +102,7 @@ public sealed class SleepManager
         var now = _clock();
 
         var idle = _tabs()
-            .Where(t => t.Host is not null && SleepGuard.Reason(t, t.Id == _activeId()) is null)
+            .Where(t => t.Host is not null && SleepGuard.Reason(t, IsVisible(t)) is null)
             .OrderBy(t => t.Touched)
             .ToList();
 
@@ -124,7 +131,7 @@ public sealed class SleepManager
     {
         var limit = wait ?? CurrentWait;
         var host = tab.Host;
-        if (host is null || SleepGuard.Reason(tab, tab.Id == _activeId()) is not null) return false;
+        if (host is null || SleepGuard.Reason(tab, IsVisible(tab)) is not null) return false;
         var touched = tab.Touched;
 
         if (!tab.IsSuspended)
@@ -141,7 +148,7 @@ public sealed class SleepManager
         if (TryParseScroll(scrollJson, out var sx, out var sy)) { x = sx; y = sy; }
 
         if (tab.Host != host || tab.Touched != touched ||
-            SleepGuard.Reason(tab, tab.Id == _activeId()) is not null ||
+            SleepGuard.Reason(tab, IsVisible(tab)) is not null ||
             _clock() - tab.Touched < limit)
         {
             if (tab.Host == host && tab.IsSuspended)

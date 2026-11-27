@@ -33,6 +33,10 @@ public static class InternalPagePolicy
     public static bool MayChangeSettings(Uri? source) =>
         IsInternal(source) && string.Equals(source!.Host, "settings", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Only the History page may send history messages, and only the Bookmarks page bookmarks messages.</summary>
+    public static bool MayTalkAs(string page, Uri? source) =>
+        IsInternal(source) && string.Equals(source!.Host, page, StringComparison.OrdinalIgnoreCase);
+
     public static bool SameAddress(Uri a, Uri b) =>
         string.Equals(a.GetLeftPart(UriPartial.Path).TrimEnd('/'), b.GetLeftPart(UriPartial.Path).TrimEnd('/'),
             StringComparison.OrdinalIgnoreCase);

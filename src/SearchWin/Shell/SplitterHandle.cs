@@ -9,6 +9,8 @@ namespace SearchWin.Shell;
 /// </summary>
 public sealed class SplitterHandle : Grid
 {
-    public void ShowResizeCursor(bool show) =>
-        ProtectedCursor = show ? InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast) : null;
+    public void ShowResizeCursor(bool show, bool vertical = false) =>
+        ProtectedCursor = show
+            ? InputSystemCursor.Create(vertical ? InputSystemCursorShape.SizeNorthSouth : InputSystemCursorShape.SizeWestEast)
+            : null;
 }
