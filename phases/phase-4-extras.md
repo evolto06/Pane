@@ -1,0 +1,74 @@
+# Phase 4: Extras
+
+**Goal:** add the remaining features, each one independent. Build them in any order. Each item is shipped on its own (its own branch and PR) and is off by default unless noted.
+
+**Depends on:** Phase 3 exit criteria met (Phase 2 is enough for most items).
+
+AC tags work as in Phase 1. Record manual results in `docs/phase-4-check.md` under the item's heading.
+
+---
+
+## 4.1 Chrome extensions (upstream: `Crx.swift`, `Extensions.swift`, `ExtensionsUI.swift`)
+
+- [ ] **[manual]** Pasting a Chrome Web Store link in Settings › Extensions installs the extension.
+- [ ] **[auto]** The CRX is fetched from the store's public update URL, and its CRX3 signature is checked against the extension id **before** unpacking. A tampered CRX is rejected with a clear message.
+- [ ] **[manual]** Extensions load with `AddBrowserExtensionAsync` (and `AreBrowserExtensionsEnabled = true`). uBlock Origin Lite, Bitwarden and Dark Reader install and work.
+- [ ] **[manual]** A puzzle button lists installed extensions, opens their popups, and lets you pin an extension next to it.
+- [ ] **[manual]** Extensions can be removed and turned off. An unpacked folder can be loaded for development, with a Reload button.
+
+## 4.2 Passwords (upstream: `Vault.swift`, `Passwords.swift`, `Forms.swift`)
+
+- [ ] **[auto]** Credentials are stored only in Credential Manager (`PasswordVault`), tagged with the app's resource name. No password ever goes into JSON or logs.
+- [ ] **[manual]** The app offers to save only after a sign-in actually succeeds (a navigation after the form is submitted, without the form coming back).
+- [ ] **[manual]** Saved accounts are offered under a focused password or username field for **that site only**, and nothing is filled until you pick one.
+- [ ] **[auto]** A saved password is never offered to a different registrable domain or inside a cross-origin iframe (port upstream's security tests).
+- [ ] **[manual]** Passwords can be imported from a Chrome or Edge CSV export. Copying a saved password requires Windows Hello.
+
+## 4.3 Float video (`Float.swift`)
+
+- [ ] **[manual]** `Ctrl+Shift+P` puts the largest playing video into picture-in-picture. It stays above other apps, and pressing the shortcut again brings it back.
+
+## 4.4 Darken this site (`Dusk.swift`, `DuskColours.swift`)
+
+- [ ] **[manual]** `Ctrl+Shift+D` darkens a light page using its own colors (not a plain inversion). Images and SVG drawings are left as they are, and the choice is remembered per site.
+
+## 4.5 Site styles (`SiteStyles.swift`)
+
+- [ ] **[manual]** "Edit site style…" opens a CSS editor for the current site. The CSS is injected at document creation on every visit and can be turned off per site.
+
+## 4.6 Capture (`Snap.swift`, `Screenshots.swift`)
+
+- [ ] **[manual]** Capture takes a picture of the visible page, the whole page or a selected region, copies it to the clipboard, and can save it to Downloads.
+
+## 4.7 Site card and permissions (`SiteCard.swift`)
+
+- [ ] **[manual]** Clicking the tab's icon opens a card with the site, whether the connection is secure (`safe`/`unsafe` colors), copy address, zoom, and the camera, microphone, location and notification permissions.
+- [ ] **[auto]** `PermissionRequested` asks once per site, and the answer is saved and applied without asking again.
+
+## 4.8 Blocked pop-ups (`BlockedPopups.swift`)
+
+- [ ] **[auto]** A pop-up opened without a user gesture is blocked.
+- [ ] **[manual]** A blocked pop-up shows a note beside the tab's title with Open and Always Allow.
+
+## 4.9 Bring Things Over (`Import*.swift`)
+
+- [ ] **[manual]** The app imports bookmarks, history and open tabs from Chrome and Edge (their profile folders), and bookmarks from Firefox. It also brings in Arc's spaces and pins if `StorableSidebar.json` exists.
+- [ ] **[auto]** Running an import twice doesn't create duplicates.
+
+## 4.10 Live Folders and Send links to a space (`LiveFolders.swift`, `SpaceRoutes.swift`)
+
+- [ ] **[manual]** A pin folder can follow a feed (RSS or Atom) and refreshes on its own.
+- [ ] **[manual]** You can set rules so links to chosen sites from other apps open in a chosen space.
+
+## 4.11 Updater (`Updater.swift`)
+
+- [ ] **[auto]** The app checks once a day (one request with no identifiers), downloads the update, verifies its Authenticode signature against the expected publisher, and installs it at the next launch. An unsigned or wrongly signed update is rejected.
+- [ ] **[manual]** It shows "Update ready" with a Restart button and never restarts on its own.
+
+---
+
+## Phase 4 exit criteria (per item)
+
+- [ ] The item's AC are checked and recorded.
+- [ ] It's off by default (except the updater and the site card), and turning it off returns the app to its earlier behavior.
+- [ ] Earlier phases' tests still pass.
