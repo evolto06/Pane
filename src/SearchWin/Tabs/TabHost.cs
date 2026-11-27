@@ -88,11 +88,12 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
             // Chrome extensions (Settings > Extensions): the profile can hold them only if the environment says so.
             if (_browserAccessor().Extras.Extensions)
                 options.AreBrowserExtensionsEnabled = true;
-            options.CustomSchemeRegistrations.Add(new CoreWebView2CustomSchemeRegistration(InternalPage.Scheme)
+            // The projected CustomSchemeRegistrations getter returns a copy, so adding to it registers
+            // nothing; the whole list has to be assigned.
+            options.CustomSchemeRegistrations = new List<CoreWebView2CustomSchemeRegistration>
             {
-                TreatAsSecure = 1,
-                HasAuthorityComponent = true
-            });
+                new(InternalPage.Scheme) { TreatAsSecure = 1, HasAuthorityComponent = true }
+            };
             _sharedEnv = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options);
             return _sharedEnv;
         }
@@ -200,6 +201,8 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
 
             // Shield: every request passes through here; a blocked one gets an empty 403.
             _core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            // "*" does not match custom schemes: the app's own pages need a filter of their own.
+            _core.AddWebResourceRequestedFilter(InternalPage.Scheme + "://*", CoreWebView2WebResourceContext.All);
             _core.WebResourceRequested += OnWebResourceRequested;
 
             // The page key bridge handles every shortcut, so Chromium's own accelerators
