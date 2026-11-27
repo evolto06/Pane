@@ -39,6 +39,8 @@ internal sealed class MockTabHost : ITabHost
     public MockTabHost(Tab tab)
     {
         Tab = tab;
+        ProfileName = tab.ProfileName;
+        IsPrivate = tab.IsPrivate;
     }
 
     public void Navigate(Uri url)
@@ -76,6 +78,12 @@ internal sealed class MockTabHost : ITabHost
     public bool CanGoBackNow { get; set; }
     public bool CanGoForwardNow { get; set; }
 
+    // Phase 3 recording
+    public string? ProfileName { get; init; }
+    public bool IsPrivate { get; init; }
+    public int WipeCount { get; private set; }
+    public void WipeSiteData() => WipeCount++;
+
     public Task<string?> RunScriptAsync(string script)
     {
         Scripts.Add(script);
@@ -110,6 +118,9 @@ internal sealed class MockTabHostFactory : ITabHostFactory
 {
     public int CreatedCount { get; private set; }
     public List<MockTabHost> CreatedHosts { get; } = [];
+    public List<string> DeletedProfiles { get; } = [];
+
+    public void DeleteProfile(string name) => DeletedProfiles.Add(name);
 
     public ITabHost CreateHost(Tab tab)
     {
