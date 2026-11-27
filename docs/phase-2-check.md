@@ -27,7 +27,7 @@ app and records the result (date, and numbers where asked).
 | 2.6 | (Extra) `CapturePreviewAsync` returns a picture for a hidden (collapsed) tab and a suspended tab is resumed for the shot | pending manual check | Falls back to no picture after 3 s |
 | 2.7 | Appearance (Light, Dark or System) sets both the chrome and `CoreWebView2Profile.PreferredColorScheme`. A test page with `prefers-color-scheme` follows it, and changing it takes effect without a reload | pending manual check | |
 | 2.8 | `Ctrl+,` opens Settings in a tab, or switches to it if it is already open | pending manual check | |
-| 2.8 | It has the sections General, Tabs, Search engine, Shield and Appearance, and a search box that filters settings by name | pending manual check | |
+| 2.8 | It has the sections General, Tabs, Search engine, Shield and Appearance, and a search box that filters settings by name | pending manual check | Phase 4 adds an Extensions section after Appearance (Settings > Extensions, as phase 4.1 names it) |
 | 2.8 | (Extra) `search://settings` loads in a real tab (custom scheme served from assets), and an https page's link to it is refused | pending manual check | |
 | Exit | Phase 1 performance numbers have not regressed by more than 10% | pending manual check | Needs the Phase 1 measurements taken on the same machine |
 

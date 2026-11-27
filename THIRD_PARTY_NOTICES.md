@@ -6,7 +6,10 @@ fuzzy suggestion matching, page-find heuristics, and (Phase 2) the ad and tracke
 block lists and cosmetic slots (Shield.swift), the YouTube ad scripts (YouTubeAds.swift), the Hide Elements
 picker and its page marks (Curtain.swift), the Reader heuristic and stylesheet (Reader.swift), and the
 sleep rules (Sleep.swift), and (Phase 3) the space, tab group, pin folder, split and bookmark data shapes
-and behavior (Spaces.swift, TabGroup.swift, PinFolders.swift, Split.swift, Bookmarks.swift, History.swift)
+and behavior (Spaces.swift, TabGroup.swift, PinFolders.swift, Split.swift, Bookmarks.swift, History.swift),
+and (Phase 4) the CRX3 check and Web Store update address (Crx.swift), the blocked pop-up rules (BlockedPopups.swift),
+the Arc sidebar reader (ImportArc.swift), the feed reader and live folders (LiveFolders.swift), the space route rules
+(SpaceRoutes.swift) and the update flow (Updater.swift)
 are ported from the
 upstream project under the MIT License:
 

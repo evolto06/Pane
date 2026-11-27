@@ -38,6 +38,6 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
   - `Curtain/` — Hide Elements (`Veil.cs`, `CurtainStore.cs`, `hidden.json`)
   - `Assets/Scripts/` — Embedded JS and CSS injected into pages (find, shortcut bridge, Shield, Hide Elements picker, Reader, dirty/media state)
   - `Assets/Pages/` — the `search://settings`, `search://history` and `search://bookmarks` pages
-- `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1, Phase 2 and Phase 3 `[auto]` acceptance criteria
+- `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1, Phase 2, Phase 3 and Phase 4 `[auto]` acceptance criteria
 - `phases/` — Phase specifications
 - `docs/` — Manual verification checklists
