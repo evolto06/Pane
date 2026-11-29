@@ -16,7 +16,17 @@ public static class SleepPolicy
     public static readonly TimeSpan LowMemoryWait = TimeSpan.FromMinutes(5);
 
     /// <summary>Away this long, a tab sleeps.</summary>
-    public static TimeSpan Wait(SleepPace pace) => pace switch
+    public static TimeSpan Wait(SleepPace pace)
+    {
+#if DEBUG
+        // Debug builds only: SEARCHWIN_SLEEP_SECONDS shortens the wait so sleep can be watched by hand.
+        if (int.TryParse(Environment.GetEnvironmentVariable("SEARCHWIN_SLEEP_SECONDS"), out var debugSeconds) && debugSeconds > 0)
+            return TimeSpan.FromSeconds(debugSeconds);
+#endif
+        return WaitFor(pace);
+    }
+
+    private static TimeSpan WaitFor(SleepPace pace) => pace switch
     {
         SleepPace.Later => TimeSpan.FromHours(2),
         SleepPace.Sooner => TimeSpan.FromMinutes(10),
