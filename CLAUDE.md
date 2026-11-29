@@ -52,7 +52,7 @@ One file per concern, as upstream does. Keep injected JavaScript in `Assets/Scri
 - **Keyboard first.** Every command in SPEC.md §Shortcuts works from the keyboard, with Ctrl where upstream uses ⌘.
 - **Ship each phase working.** At the end of a phase the app builds, launches and passes its tests. Don't start the next phase with the previous one half done.
 - **Acceptance criteria.** Turn every **[auto]** criterion into a test, named after its item number (for example `P1_05_LocalhostGetsHttp`). Record every **[manual]** criterion in `docs/phase-N-check.md` with the date and the result.
-- **Name.** "Search" and its icon belong to Office Commun. Use the working name *SearchWin* in code, and pick a real product name before any public release.
+- **Name.** The product name is **Pane** (exe, window title, release zips, user-facing text). "Search" and its icon belong to Office Commun; never use them. Code namespaces, folders and the `%LOCALAPPDATA%\SearchWin\` data folder keep the working name *SearchWin*.
 - Keep upstream's MIT `LICENSE` notice in `THIRD_PARTY_NOTICES.md` for any code or script that is ported closely, such as the Hide Elements picker, the Reader heuristic or the blocker lists.
 
 ## Build and run

@@ -1,6 +1,12 @@
-# SearchWin
+# Pane
 
 A minimal Windows browser built on WinUI 3, WebView2, and .NET 8, modeled after [driceroland/Search](https://github.com/driceroland/Search).
+
+## Download
+
+Get the zip for your machine (x64 or ARM64) from the [Releases](../../releases) page, unzip it anywhere, and run `Pane.exe`. It carries its own .NET runtime; only the WebView2 Runtime is needed. Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
+
+The source folders and namespaces still use the old working name `SearchWin`, and settings live in `%LOCALAPPDATA%\SearchWin\`.
 
 ## Requirements
 
@@ -32,7 +38,7 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
   - `Omnibox/` — `Address.cs`, `Engine.cs`, `Keyword.cs`, `InternalPage.cs`
   - `Store/` — Atomic JSON persistence (`settings.json`, `session.json`, `pins.json`, `history.json`, `spaces.json`, `bookmarks.json`, `pin-folders.json`) and `DefaultBrowser.cs`
   - `Downloads/` — the downloads list (`DownloadsManager.cs`, `DownloadItem.cs`)
-  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle), `TabGroup.cs`, `TabSplit.cs`, `ProfilePolicy.cs`, `MemoryReport.cs` (the memory readout in Settings > Tabs: SearchWin plus every WebView2 process, by kind and by tab), `WebViewArguments.cs` (the "Share one page process for all tabs" switch, off by default, applied after a restart)
+  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle), `TabGroup.cs`, `TabSplit.cs`, `ProfilePolicy.cs`, `MemoryReport.cs` (the memory readout in Settings > Tabs: Pane plus every WebView2 process, by kind and by tab), `WebViewArguments.cs` (the "Share one page process for all tabs" switch, off by default, applied after a restart)
   - `Shell/` — `Browser.cs`, `Commands.cs`, `SingleInstance.cs`, `MainWindow.xaml(.cs)`
   - `Shield/` — ad and tracker blocking (`Lists.cs`, `ShieldMatcher.cs`, `ShieldPolicy.cs`)
   - `Curtain/` — Hide Elements (`Veil.cs`, `CurtainStore.cs`, `hidden.json`)
