@@ -28,6 +28,9 @@ public sealed class ExtrasSettings
     public bool SpaceRoutes { get; set; }
     public bool Updater { get; set; } = true;
 
+    /// <summary>All pages in one renderer process: less memory, no isolation between sites. Read when the app starts.</summary>
+    public bool ShareProcess { get; set; }
+
     /// <summary>The extensions pinned next to the puzzle button are kept in extensions.json; these are rules.</summary>
     public List<SpaceRouteRule> Routes { get; set; } = [];
 
@@ -38,7 +41,7 @@ public sealed class ExtrasSettings
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
     public static readonly IReadOnlyList<string> Keys =
-        ["extensions", "passwords", "floatVideo", "dusk", "siteStyles", "capture", "siteCard", "blockedPopups", "liveFolders", "spaceRoutes", "updater"];
+        ["extensions", "passwords", "floatVideo", "dusk", "siteStyles", "capture", "siteCard", "blockedPopups", "liveFolders", "spaceRoutes", "updater", "shareProcess"];
 
     public bool Get(string key) => key switch
     {
@@ -53,6 +56,7 @@ public sealed class ExtrasSettings
         "liveFolders" => LiveFolders,
         "spaceRoutes" => SpaceRoutes,
         "updater" => Updater,
+        "shareProcess" => ShareProcess,
         _ => false
     };
 
@@ -71,6 +75,7 @@ public sealed class ExtrasSettings
             case "liveFolders": LiveFolders = on; break;
             case "spaceRoutes": SpaceRoutes = on; break;
             case "updater": Updater = on; break;
+            case "shareProcess": ShareProcess = on; break;
             default: return false;
         }
         return true;

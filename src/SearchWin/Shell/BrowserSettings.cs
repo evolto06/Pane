@@ -51,6 +51,8 @@ public sealed partial class Browser
             SettingsCatalog.Apply(this, id, value);
         else if (op == "action" && id is not null)
             SettingsCatalog.Act(this, id, value);
+        else if (op == "get")
+            _ = RefreshMemoryAsync(); // the page asks again every couple of seconds while it is open
 
         return SettingsCatalog.SnapshotJson(this);
     }

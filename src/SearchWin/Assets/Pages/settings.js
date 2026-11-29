@@ -8,6 +8,8 @@
     var find = document.getElementById("find");
     var none = document.getElementById("none");
     var state = null;
+    var memoryBox = null;
+    var lastKey = "";
 
     function send(msg) { msg.type = "settings"; webview.postMessage(msg); }
     // Buttons that start work in the host: the page asks for the state again a few times while it finishes.
@@ -99,7 +101,35 @@
         return document.createTextNode("");
     }
 
+    // The memory readout: the total, a line per kind of process, and a line per tab. It is redrawn in place
+    // while the page asks again every couple of seconds, so the rest of the page stays as it is.
+    function fillMemory() {
+        if (!memoryBox) return;
+        memoryBox.textContent = "";
+        var m = state.memory;
+        if (!m) {
+            memoryBox.appendChild(el("div", "empty", "Counting…"));
+            return;
+        }
+        memoryBox.appendChild(el("div", "empty total", m.summary));
+        [m.kinds, m.tabs].forEach(function (rows) {
+            var ul = el("ul", "sites");
+            rows.forEach(function (r) {
+                var li = el("li");
+                li.dataset.name = memoryBox.dataset.name;
+                li.appendChild(el("span", "", r.title));
+                li.appendChild(el("span", "amount", r.text));
+                ul.appendChild(li);
+            });
+            memoryBox.appendChild(ul);
+        });
+    }
+    setInterval(function () {
+        if (memoryBox && document.visibilityState === "visible") send({ op: "get" });
+    }, 2000);
+
     function render() {
+        memoryBox = null;
         content.textContent = "";
         sections.textContent = "";
         state.sections.forEach(function (s) {
@@ -124,6 +154,12 @@
                 row.appendChild(label);
                 row.appendChild(control(item, state.values[item.id]));
                 card.appendChild(row);
+                if (item.kind === "memory") {
+                    memoryBox = el("div", "memory");
+                    memoryBox.dataset.name = row.dataset.name;
+                    card.appendChild(memoryBox);
+                    fillMemory();
+                }
                 if (item.kind === "list") {
                     var rows = (state.lists || {})[item.id] || [];
                     if (rows.length) {
@@ -197,7 +233,14 @@
 
     find.addEventListener("input", filter);
     webview.addEventListener("message", function (e) {
-        if (e.data && e.data.items) { state = e.data; render(); }
+        if (!(e.data && e.data.items)) return;
+        var rest = Object.assign({}, e.data);
+        delete rest.memory;
+        var key = JSON.stringify(rest);
+        state = e.data;
+        if (memoryBox && key === lastKey) { fillMemory(); filter(); }
+        else render();
+        lastKey = key;
     });
     send({ op: "get" });
 })();

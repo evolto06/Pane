@@ -58,6 +58,12 @@ public static class SettingsCatalog
         new("tabs.sleep", "tabs", "How soon tabs sleep", "select",
             [new("Later", "Later"), new("Normal", "Normal"), new("Sooner", "Sooner")],
             Keywords: "memory suspend idle background"),
+        new("tabs.memory", "tabs", "Memory", "memory",
+            Detail: "Private memory of SearchWin and every page process, which Task Manager lists as many msedgewebview2.exe lines. Tabs that share a page process split its memory.",
+            Keywords: "ram usage processes task manager msedgewebview2"),
+        new("extras.shareProcess", "tabs", "Share one page process for all tabs", "toggle",
+            Detail: "Fewer processes and less memory, but one bad page can freeze or crash every tab, and sites lose Chromium's isolation from each other. Takes effect after restarting SearchWin.",
+            Keywords: "renderer process memory isolation site per-site single"),
         new("organizing.spaces", "tabs", "Spaces", "toggle",
             Detail: "Separate sets of tabs and pins, each with its own color. Ctrl+Alt+1 to 9 switch.",
             Keywords: "profiles workspaces contexts"),
@@ -176,6 +182,7 @@ public static class SettingsCatalog
             choices = SettingsExtras.Choices(b),
             notices = SettingsExtras.Notices(b),
             busy = b.ExtensionBusy,
+            memory = b.LastMemory is { } memory ? MemoryReport.PageData(memory) : null,
         };
         return JsonSerializer.Serialize(state, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
     }

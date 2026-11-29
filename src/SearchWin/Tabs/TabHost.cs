@@ -25,6 +25,9 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
 
     public int CreatedCount { get; private set; }
 
+    /// <summary>The shared environment once the first page has made it (the memory readout lists its processes).</summary>
+    public CoreWebView2Environment? SharedEnvironment => _sharedEnv;
+
     public WebView2TabHostFactory(Func<Browser> browserAccessor, Panel hostContainer, DispatcherQueue dispatcher)
     {
         _browserAccessor = browserAccessor;
@@ -88,6 +91,9 @@ public sealed class WebView2TabHostFactory : ITabHostFactory
             // Chrome extensions (Settings > Extensions): the profile can hold them only if the environment says so.
             if (_browserAccessor().Extras.Extensions)
                 options.AreBrowserExtensionsEnabled = true;
+            // "Share one page process for all tabs" (read once, here: it takes effect after a restart).
+            if (WebViewArguments.Build(_browserAccessor().Extras.ShareProcess) is { } arguments)
+                options.AdditionalBrowserArguments = arguments;
             // The projected CustomSchemeRegistrations getter returns a copy, so adding to it registers
             // nothing; the whole list has to be assigned.
             options.CustomSchemeRegistrations = new List<CoreWebView2CustomSchemeRegistration>

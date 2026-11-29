@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
 
         _hostFactory = new WebView2TabHostFactory(() => _browser!, WebViewHostContainer, DispatcherQueue);
         _browser = new Browser(_hostFactory);
+        _browser.MemorySource = new WebView2MemorySource(() => _hostFactory.SharedEnvironment);
         _browser.UiPost = action => DispatcherQueue.TryEnqueue(() => action());
         _boundsTimer = DispatcherQueue.CreateTimer();
         _boundsTimer.Interval = TimeSpan.FromMilliseconds(400);

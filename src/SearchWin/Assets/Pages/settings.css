@@ -39,3 +39,7 @@ button:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .add { display: flex; gap: 8px; align-items: center; }
 .buttons { display: flex; gap: 6px; flex: none; }
+.memory { border-top: 1px solid var(--hairline); }
+.memory .total { color: var(--ink); font-weight: 500; }
+.memory .sites li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 16px; }
+.memory .amount { color: var(--muted); flex: none; }
