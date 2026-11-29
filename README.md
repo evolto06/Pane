@@ -32,7 +32,7 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
   - `Omnibox/` — `Address.cs`, `Engine.cs`, `Keyword.cs`, `InternalPage.cs`
   - `Store/` — Atomic JSON persistence (`settings.json`, `session.json`, `pins.json`, `history.json`, `spaces.json`, `bookmarks.json`, `pin-folders.json`) and `DefaultBrowser.cs`
   - `Downloads/` — the downloads list (`DownloadsManager.cs`, `DownloadItem.cs`)
-  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle), `TabGroup.cs`, `TabSplit.cs`, `ProfilePolicy.cs`
+  - `Tabs/` — `Tab.cs`, `ITabHost.cs`, `TabHost.cs` (lazy WebView2 lifecycle), `TabGroup.cs`, `TabSplit.cs`, `ProfilePolicy.cs`, `MemoryReport.cs` (the memory readout in Settings > Tabs: SearchWin plus every WebView2 process, by kind and by tab), `WebViewArguments.cs` (the "Share one page process for all tabs" switch, off by default, applied after a restart)
   - `Shell/` — `Browser.cs`, `Commands.cs`, `SingleInstance.cs`, `MainWindow.xaml(.cs)`
   - `Shield/` — ad and tracker blocking (`Lists.cs`, `ShieldMatcher.cs`, `ShieldPolicy.cs`)
   - `Curtain/` — Hide Elements (`Veil.cs`, `CurtainStore.cs`, `hidden.json`)
