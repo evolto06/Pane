@@ -38,11 +38,11 @@ public class MemoryReportTests
 
         Assert.Equal(300 * Mb, snap.TotalBytes);
         Assert.Equal(5, snap.ProcessCount);
-        Assert.Equal("SearchWin is using 300 MB in 5 processes", MemoryReport.Summary(snap));
+        Assert.Equal("Pane is using 300 MB in 5 processes", MemoryReport.Summary(snap));
         var pages = Assert.Single(snap.Kinds, k => k.Kind == "Pages");
         Assert.Equal(2, pages.Count);
         Assert.Equal(120 * Mb, pages.Bytes);
-        Assert.Contains(snap.Kinds, k => k.Kind == "SearchWin app" && k.Bytes == 100 * Mb);
+        Assert.Contains(snap.Kinds, k => k.Kind == "Pane app" && k.Bytes == 100 * Mb);
         Assert.Equal(snap.Kinds.OrderByDescending(k => k.Bytes).ToList(), snap.Kinds);
     }
 
@@ -57,7 +57,7 @@ public class MemoryReportTests
         var snap = await MemoryReport.CollectAsync(source, []);
         Assert.Equal(2, snap.ProcessCount);
         Assert.Equal(120 * Mb, snap.TotalBytes);
-        Assert.Equal("SearchWin is using 100 MB in 1 process", MemoryReport.Summary(new MemorySnapshot(100 * Mb, 1, [], [])));
+        Assert.Equal("Pane is using 100 MB in 1 process", MemoryReport.Summary(new MemorySnapshot(100 * Mb, 1, [], [])));
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public class MemoryReportTests
         await browser.RefreshMemoryAsync();
         using var doc = JsonDocument.Parse(SettingsCatalog.SnapshotJson(browser));
         var memory = doc.RootElement.GetProperty("memory");
-        Assert.Equal("SearchWin is using 150 MB in 2 processes", memory.GetProperty("summary").GetString());
+        Assert.Equal("Pane is using 150 MB in 2 processes", memory.GetProperty("summary").GetString());
         Assert.Contains(memory.GetProperty("tabs").EnumerateArray(), t => t.GetProperty("text").GetString() == "50 MB");
         Assert.NotNull(SettingsCatalog.Find("tabs.memory"));
         Assert.Equal("tabs", SettingsCatalog.Find("tabs.memory")!.Section);
