@@ -65,8 +65,8 @@ public static class Commands
 {
     public static readonly IReadOnlyList<BrowserCommand> All =
     [
-        new("app.settings", "Settings…", "SearchWin", new KeyCombo(","), b => b.OpenSettings()),
-        new("app.escape", "Close Overlay or Stop Loading", "SearchWin", new KeyCombo("escape", Ctrl: false), b => b.HandleEscape()),
+        new("app.settings", "Settings…", "Pane", new KeyCombo(","), b => b.OpenSettings()),
+        new("app.escape", "Close Overlay or Stop Loading", "Pane", new KeyCombo("escape", Ctrl: false), b => b.HandleEscape()),
 
         new("file.newTab", "New Tab", "File", new KeyCombo("t"), b => b.NewTab()),
         new("file.closeTab", "Close Tab", "File", new KeyCombo("w"), b => b.CloseFront()),

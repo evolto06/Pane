@@ -508,7 +508,7 @@ public sealed partial class MainWindow
         _updateToast ??= NewCard(300, HorizontalAlignment.Right, VerticalAlignment.Bottom);
         var stack = new StackPanel { Spacing = 8, Padding = new Thickness(14) };
         stack.Children.Add(Label("Update ready", "PaletteInkBrush", 14, bold: true));
-        stack.Children.Add(Label($"Version {update.Version} installs when SearchWin starts again. Nothing restarts until you say so."));
+        stack.Children.Add(Label($"Version {update.Version} installs when Pane starts again. Nothing restarts until you say so."));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(TextButton("Restart", () => _browser.RestartForUpdate()));
         buttons.Children.Add(TextButton("Later", () => _updateToast.Visibility = Visibility.Collapsed, quiet: true));

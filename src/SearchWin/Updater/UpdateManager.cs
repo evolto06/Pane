@@ -121,7 +121,7 @@ public sealed class UpdateManager
                 return new UpdateResult(UpdateOutcome.Ready, already.Version);
 
             Directory.CreateDirectory(_folder);
-            var name = $"SearchWin-{version}-setup{Path.GetExtension(url.AbsolutePath)}";
+            var name = $"Pane-{version}-setup{Path.GetExtension(url.AbsolutePath)}";
             var partial = Path.Combine(_folder, name + ".partial");
             var final = Path.Combine(_folder, name);
             try

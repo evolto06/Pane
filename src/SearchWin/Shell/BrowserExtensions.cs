@@ -29,7 +29,7 @@ public sealed partial class Browser
     private async Task SyncOneAsync(IExtensionRuntime runtime)
     {
         try { await ExtensionManager.SyncAsync(runtime); }
-        catch (Exception) { Say("Extensions could not be loaded. Restart SearchWin after turning them on."); }
+        catch (Exception) { Say("Extensions could not be loaded. Restart Pane after turning them on."); }
     }
 
     public async Task SyncExtensionsAsync()
@@ -60,7 +60,7 @@ public sealed partial class Browser
         catch (CrxException ex) { Say(ex.Message); }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
         { Say("The Chrome Web Store could not be reached."); }
-        catch (Exception) { Say("The extension could not be loaded. If you just turned extensions on, restart SearchWin."); }
+        catch (Exception) { Say("The extension could not be loaded. If you just turned extensions on, restart Pane."); }
         finally
         {
             ExtensionBusy = false;

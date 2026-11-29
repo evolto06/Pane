@@ -31,7 +31,7 @@ public interface IMemorySource
 }
 
 /// <summary>
-/// "SearchWin is using 382 MB in 7 processes": the app's own process plus every WebView2 process, counted as
+/// "Pane is using 382 MB in 7 processes": the app's own process plus every WebView2 process, counted as
 /// private memory (what Task Manager spreads over a dozen msedgewebview2.exe lines), by kind and by tab.
 /// </summary>
 public static class MemoryReport
@@ -99,7 +99,7 @@ public static class MemoryReport
 
     public static string KindLabel(string kind) => kind switch
     {
-        AppKind => "SearchWin app",
+        AppKind => "Pane app",
         "Browser" => "Browser",
         "Renderer" => "Pages",
         "Gpu" => "Graphics (GPU)",
@@ -127,7 +127,7 @@ public static class MemoryReport
     }
 
     public static string Summary(MemorySnapshot s) =>
-        $"SearchWin is using {FormatBytes(s.TotalBytes)} in {s.ProcessCount} process{(s.ProcessCount == 1 ? "" : "es")}";
+        $"Pane is using {FormatBytes(s.TotalBytes)} in {s.ProcessCount} process{(s.ProcessCount == 1 ? "" : "es")}";
 
     public static string TabText(MemoryTabRow r)
     {

@@ -9,8 +9,8 @@ namespace SearchWin.Store;
 /// </summary>
 public static class DefaultBrowser
 {
-    private const string AppId = "SearchWin";
-    private const string ProgId = "SearchWinHTML";
+    private const string AppId = "Pane";
+    private const string ProgId = "PaneHTML";
 
     public static void RegisterCurrentUser(string? executablePath = null)
     {
@@ -28,9 +28,9 @@ public static class DefaultBrowser
         {
             using (var clientKey = Registry.CurrentUser.CreateSubKey($@"Software\Clients\StartMenuInternet\{AppId}"))
             {
-                clientKey.SetValue("", "SearchWin");
+                clientKey.SetValue("", "Pane");
                 using var cap = clientKey.CreateSubKey("Capabilities");
-                cap.SetValue("ApplicationName", "SearchWin");
+                cap.SetValue("ApplicationName", "Pane");
                 cap.SetValue("ApplicationDescription", "Minimal browser with nothing in the way.");
 
                 using var urlAssoc = cap.CreateSubKey("URLAssociations");
@@ -55,7 +55,7 @@ public static class DefaultBrowser
 
             using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ProgId}"))
             {
-                progKey.SetValue("", "SearchWin HTML Document");
+                progKey.SetValue("", "Pane HTML Document");
                 using var icon = progKey.CreateSubKey("DefaultIcon");
                 icon.SetValue("", $"{quotedExe},0");
                 using var cmd = progKey.CreateSubKey(@"shell\open\command");
