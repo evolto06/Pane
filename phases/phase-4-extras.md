@@ -62,8 +62,9 @@ AC tags work as in Phase 1. Record manual results in `docs/phase-4-check.md` und
 
 ## 4.11 Updater (`Updater.swift`)
 
-- [ ] **[auto]** The app checks once a day (one request to the GitHub Releases API for the latest release, with no identifiers) and, when that release is newer than the running build, offers its release page. It never downloads or installs anything: releases are unsigned zips, so a self-installing update could not be checked against a publisher. Releases whose page is not on `https://github.com`, drafts and pre-releases are never offered.
-- [ ] **[manual]** It shows "Pane X is available" once per launch with an "Open release page" button that opens the release in a tab, and "Later" hides it.
+- [ ] **[auto]** The app checks once a day (one request to the GitHub Releases API for the latest release, with no identifiers). Releases whose page is not on `https://github.com`, drafts and pre-releases are never offered.
+- [ ] **[auto]** Nothing is downloaded until the person presses "Update and restart". Then the release zip for this architecture is downloaded from GitHub and checked against the release's `SHA256SUMS.txt`; a mismatch or a zip without `Pane.exe` is deleted and Pane stays open. A checked update is unpacked, a helper waits for Pane to exit, copies it over the app folder and starts Pane again. A folder that is not a release install (no `LICENSE` beside `Pane.exe`) or cannot be written is never updated in place; the release page is offered instead. Releases are not code-signed, so the checksum from the same release is the only check.
+- [ ] **[manual]** It shows "Pane X is available" once per launch. "Update and restart" shows progress, closes Pane, and Pane reopens on the new version with its tabs; "What's new" opens the release page; "Later" hides it. Pane never restarts on its own.
 
 ---
 
