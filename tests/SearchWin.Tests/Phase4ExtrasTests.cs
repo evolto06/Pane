@@ -75,12 +75,6 @@ internal sealed class FakeCrxSource(byte[] bytes) : ICrxSource
     public Task<byte[]> FetchAsync(string id, CancellationToken cancel = default) => Task.FromResult(bytes);
 }
 
-internal sealed class FakeInstaller : IUpdateInstaller
-{
-    public List<string> Installed { get; } = [];
-    public bool Install(string path) { Installed.Add(path); return true; }
-}
-
 public sealed class Phase4ExtrasTests
 {
     private static JsonElement Json(string text)
@@ -780,140 +774,126 @@ public sealed class Phase4ExtrasTests
         Assert.Null(browser.RouteForOutsideLink(new Uri("https://notion.so/a")));
     }
 
-    // ---- 4.11 Updater ----
+    // ---- 4.11 Updater (notify-only) ----
 
-    private static (UpdateManager Manager, MapHandler Handler, string Root, string Feed) UpdaterFor(TempStoreFolder temp, byte[] file, string publisher, string? sha = null)
+    private static byte[] Release(string tag, string page = "https://github.com/evolto06/Pane/releases/tag/TAG", bool prerelease = false) =>
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { tag_name = tag, html_url = page.Replace("TAG", tag), draft = false, prerelease }));
+
+    private static Browser UpdaterBrowser(TempStoreFolder temp, MapHandler handler, string current = "1.0.0")
     {
-        var handler = new MapHandler();
-        var feed = "https://updates.example/feed.json";
-        handler.Responses[feed] = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { version = "2.0.0.0", url = "https://updates.example/Setup.exe", sha256 = sha }));
-        handler.Responses["https://updates.example/Setup.exe"] = file;
-        var manager = new UpdateManager(temp.Path, new UpdaterConfig(new Uri(feed), publisher), new Version(1, 0, 0, 0), handler: handler);
-        return (manager, handler, temp.Path, feed);
+        var browser = new Browser(new MockTabHostFactory(), temp.Path) { UpdateHandler = handler, CurrentVersion = Version.Parse(current) };
+        browser.RestoreSession();
+        return browser;
     }
-
-    private static byte[] SignedFile() => File.ReadAllBytes(typeof(object).Assembly.Location); // Microsoft-signed, Authenticode embedded
 
     [Fact]
     public async Task P4_11_TheUpdaterAsksOncePerDayWithNothingAboutThePerson()
     {
-        using var temp = new TempStoreFolder();
-        var (manager, handler, _, feed) = UpdaterFor(temp, SignedFile(), "Microsoft Corporation");
+        var handler = new MapHandler();
+        handler.Responses[UpdateCheck.Feed.AbsoluteUri] = Release("v2.0.0");
+        var check = new UpdateCheck(new Version(1, 0, 0, 0), handler);
         var now = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
         DateTimeOffset? last = null;
 
-        var first = await manager.CheckIfDueAsync(last, now, at => last = at);
-        Assert.True(first.Outcome == UpdateOutcome.Ready, first.Message);
+        var first = await check.CheckIfDueAsync(last, now, at => last = at);
+        Assert.Equal(UpdateOutcome.Available, first.Outcome);
+        Assert.Equal("2.0.0", first.Update!.Version);
         Assert.Equal(now, last);
-        var feedRequest = handler.Requests[0];
-        Assert.Equal(feed, feedRequest.RequestUri!.AbsoluteUri); // no query string, no id in the path
-        Assert.Equal(HttpMethod.Get, feedRequest.Method);
-        Assert.False(feedRequest.Headers.Contains("Cookie"));
-        Assert.False(feedRequest.Headers.Contains("Authorization"));
-        Assert.Empty(feedRequest.Headers.UserAgent);
 
-        var before = handler.Count;
-        Assert.Equal(UpdateOutcome.NotDue, (await manager.CheckIfDueAsync(last, now.AddHours(23), at => last = at)).Outcome);
-        Assert.Equal(before, handler.Count);
-        Assert.NotEqual(UpdateOutcome.NotDue, (await manager.CheckIfDueAsync(last, now.AddHours(25), at => last = at)).Outcome);
-        Assert.True(handler.Count > before);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("https://api.github.com/repos/evolto06/Pane/releases/latest", request.RequestUri!.AbsoluteUri); // no query string, no id
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.False(request.Headers.Contains("Cookie"));
+        Assert.False(request.Headers.Contains("Authorization"));
+        Assert.Equal("Pane", Assert.Single(request.Headers.UserAgent).Product!.ToString()); // GitHub needs one; no version
+
+        Assert.Equal(UpdateOutcome.NotDue, (await check.CheckIfDueAsync(last, now.AddHours(23), at => last = at)).Outcome);
+        Assert.Single(handler.Requests);
+        Assert.NotEqual(UpdateOutcome.NotDue, (await check.CheckIfDueAsync(last, now.AddHours(25), at => last = at)).Outcome);
+        Assert.Equal(2, handler.Count);
     }
 
-    [Fact]
-    public async Task P4_11_AnUnsignedOrWronglySignedOrAlteredUpdateIsRejectedAndDeleted()
+    [Theory]
+    [InlineData("v1.0.0", "1.0.0.0", UpdateOutcome.UpToDate)]
+    [InlineData("1.0", "1.0.0.0", UpdateOutcome.UpToDate)]
+    [InlineData("v0.9.9", "1.0.0.0", UpdateOutcome.UpToDate)]
+    [InlineData("v1.0.1", "1.0.0.0", UpdateOutcome.Available)]
+    [InlineData("V1.10.0", "1.9.0.0", UpdateOutcome.Available)]
+    [InlineData("nightly", "1.0.0.0", UpdateOutcome.Failed)]
+    public void P4_11_TheReleaseTagIsComparedWithTheRunningVersion(string tag, string current, UpdateOutcome expected)
     {
-        // Not signed at all.
-        using (var temp = new TempStoreFolder())
-        {
-            var (m, _, root, _) = UpdaterFor(temp, Encoding.UTF8.GetBytes("MZ not a real installer"), "Microsoft Corporation");
-            var r = await m.CheckAsync();
-            Assert.Equal(UpdateOutcome.Rejected, r.Outcome);
-            Assert.Contains("not signed", r.Message);
-            Assert.Null(m.Pending());
-            Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, "Updates"), "*Setup*"));
-        }
-        // Signed, but by somebody other than the expected publisher.
-        using (var temp = new TempStoreFolder())
-        {
-            var (m, _, _, _) = UpdaterFor(temp, SignedFile(), "Contoso Ltd");
-            var r = await m.CheckAsync();
-            Assert.Equal(UpdateOutcome.Rejected, r.Outcome);
-            Assert.Contains("expected publisher", r.Message);
-            Assert.Null(m.Pending());
-        }
-        // No publisher configured: nothing is trusted.
-        using (var temp = new TempStoreFolder())
-        {
-            var (m, _, _, _) = UpdaterFor(temp, SignedFile(), "");
-            Assert.Equal(UpdateOutcome.Rejected, (await m.CheckAsync()).Outcome);
-        }
-        // Signed file with a byte changed afterwards.
-        using (var temp = new TempStoreFolder())
-        {
-            var bytes = SignedFile();
-            bytes[bytes.Length / 2] ^= 0xFF;
-            var (m, _, _, _) = UpdaterFor(temp, bytes, "Microsoft Corporation");
-            Assert.Equal(UpdateOutcome.Rejected, (await m.CheckAsync()).Outcome);
-        }
-        // A checksum that does not match.
-        using (var temp = new TempStoreFolder())
-        {
-            var (m, _, _, _) = UpdaterFor(temp, SignedFile(), "Microsoft Corporation", sha: new string('0', 64));
-            Assert.Contains("checksum", (await m.CheckAsync()).Message);
-        }
+        var json = Encoding.UTF8.GetString(Release(tag));
+        Assert.Equal(expected, UpdateCheck.Read(json, Version.Parse(current)).Outcome);
     }
 
     [Fact]
-    public async Task P4_11_AVerifiedUpdateIsKeptAndInstalledAtTheNextLaunchNeverBefore()
+    public void P4_11_AReleasePageOffGitHubOrAPreReleaseIsNeverOffered()
+    {
+        var elsewhere = Encoding.UTF8.GetString(Release("v9.0.0", "https://evil.example/TAG"));
+        Assert.Equal(UpdateOutcome.Failed, UpdateCheck.Read(elsewhere, new Version(1, 0)).Outcome);
+        var plain = Encoding.UTF8.GetString(Release("v9.0.0", "http://github.com/evolto06/Pane/releases/tag/TAG"));
+        Assert.Equal(UpdateOutcome.Failed, UpdateCheck.Read(plain, new Version(1, 0)).Outcome);
+        var pre = Encoding.UTF8.GetString(Release("v9.0.0", prerelease: true));
+        Assert.Equal(UpdateOutcome.UpToDate, UpdateCheck.Read(pre, new Version(1, 0)).Outcome);
+    }
+
+    [Fact]
+    public async Task P4_11_ANewerReleaseIsAnnouncedOnceAndOpensItsPageNothingIsDownloaded()
     {
         using var temp = new TempStoreFolder();
-        var (manager, _, root, _) = UpdaterFor(temp, SignedFile(), "Microsoft Corporation");
-        var result = await manager.CheckAsync();
-        Assert.True(result.Outcome == UpdateOutcome.Ready, result.Message);
-        Assert.Equal("2.0.0.0", manager.Pending()!.Version);
-
-        // Nothing was started by the check itself. At launch it is verified once more, then started.
-        var installer = new FakeInstaller();
-        var launch = new UpdateManager(root, new UpdaterConfig(null, "Microsoft Corporation"), new Version(1, 0, 0, 0));
-        Assert.True(launch.InstallPendingAtLaunch(installer));
-        Assert.Single(installer.Installed);
-        Assert.Null(launch.Pending());
-    }
-
-    [Fact]
-    public async Task P4_11_APendingFileChangedBeforeLaunchIsNotInstalled()
-    {
-        using var temp = new TempStoreFolder();
-        var (manager, _, root, _) = UpdaterFor(temp, SignedFile(), "Microsoft Corporation");
-        await manager.CheckAsync();
-        var file = Path.Combine(root, "Updates", manager.Pending()!.File);
-        var bytes = File.ReadAllBytes(file);
-        bytes[bytes.Length / 3] ^= 0xFF;
-        File.WriteAllBytes(file, bytes);
-
-        var installer = new FakeInstaller();
-        Assert.False(manager.InstallPendingAtLaunch(installer));
-        Assert.Empty(installer.Installed);
-        Assert.False(File.Exists(file));
-    }
-
-    [Fact]
-    public async Task P4_11_WithNoFeedConfiguredTheUpdaterMakesNoRequestAtAll()
-    {
-        using var temp = new TempStoreFolder();
-        var handler = new RecordingHttpMessageHandler();
-        using var browser = new Browser(new MockTabHostFactory(), temp.Path, handler) { UpdateHandler = handler };
-        browser.RestoreSession();
+        var handler = new MapHandler();
+        handler.Responses[UpdateCheck.Feed.AbsoluteUri] = Release("v2.0.0");
+        using var browser = UpdaterBrowser(temp, handler);
         Assert.True(browser.Extras.Updater);
-        await browser.CheckForUpdateAsync();
-        Assert.Equal(0, handler.RequestCount);
-        Assert.Null(browser.ReadyUpdate);
 
-        // Restart is the person's: nothing raises it unless it is asked for, and not without an update.
-        var restarts = 0;
-        browser.RestartRequested += () => restarts++;
-        browser.RestartForUpdate();
-        Assert.Equal(0, restarts);
+        var shown = 0;
+        browser.UpdateAvailable += () => shown++;
+        await browser.CheckForUpdateAsync();
+        await browser.CheckForUpdateAsync(DateTimeOffset.UtcNow.AddDays(2)); // a second check finds the same version
+        Assert.Equal(1, shown);
+        Assert.Equal("Pane 2.0.0 is available.", browser.UpdateNotice);
+        Assert.All(handler.Requests, r => Assert.Equal(UpdateCheck.Feed, r.RequestUri)); // only the feed: no download
+
+        var tab = browser.OpenUpdatePage();
+        Assert.NotNull(tab);
+        Assert.Equal("https://github.com/evolto06/Pane/releases/tag/v2.0.0", tab!.Url!.AbsoluteUri);
+        Assert.False(Directory.Exists(Path.Combine(temp.Path, "Updates")));
+    }
+
+    [Fact]
+    public async Task P4_11_AFoundReleaseIsRememberedUntilThisBuildIsAsNew()
+    {
+        using var temp = new TempStoreFolder();
+        var handler = new MapHandler();
+        handler.Responses[UpdateCheck.Feed.AbsoluteUri] = Release("v2.0.0");
+        using (var browser = UpdaterBrowser(temp, handler))
+            await browser.CheckForUpdateAsync();
+
+        // The next launch shows it without asking again (the check is not due).
+        using (var again = UpdaterBrowser(temp, handler))
+        {
+            var shown = 0;
+            again.UpdateAvailable += () => shown++;
+            await again.CheckForUpdateAsync();
+            Assert.Equal(1, shown);
+            Assert.Single(handler.Requests);
+        }
+
+        // Once this build is 2.0.0, it is no longer offered.
+        using var updated = UpdaterBrowser(temp, handler, current: "2.0.0");
+        Assert.Null(updated.NewerRelease);
+        Assert.Null(updated.OpenUpdatePage());
+    }
+
+    [Fact]
+    public async Task P4_11_WithTheUpdaterOffNoRequestIsMade()
+    {
+        using var temp = new TempStoreFolder();
+        var handler = new MapHandler();
+        using var browser = UpdaterBrowser(temp, handler);
+        browser.SetExtra("updater", false);
+        await browser.CheckForUpdateAsync();
+        Assert.Equal(0, handler.Count);
     }
 
     // ---- exit criteria: off by default, and the pieces ----
