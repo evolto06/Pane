@@ -30,7 +30,7 @@ WebView2 environment is made once.
 | 4.9 | The app imports bookmarks, history and open tabs from Chrome and Edge (their profile folders), and bookmarks from Firefox. It also brings in Arc's spaces and pins if `StorableSidebar.json` exists | pending manual check | Open tabs are read from Chromium's session file, best effort, and have only been tested against a made-up file. Run each import twice and check nothing doubles |
 | 4.10 | A pin folder can follow a feed (RSS or Atom) and refreshes on its own | pending manual check | Needs Folders in pinned tabs and Live folders on. Folder menu > "Follow a feed...". Refreshes every 30 minutes |
 | 4.10 | You can set rules so links to chosen sites from other apps open in a chosen space | pending manual check | Needs Spaces and Send links to a space on. Links a page opens in a new tab are not routed |
-| 4.11 | It shows "Update ready" with a Restart button and never restarts on its own | pending manual check | Cannot be checked until a feed address and a code-signing publisher are set (`Browser.UpdaterSettings`); with neither set the updater makes no request |
+| 4.11 | It shows "Pane X is available" once per launch with an "Open release page" button, and "Later" hides it | pending manual check | Needs a published release on evolto06/Pane newer than the running build. Notify-only by decision (2026-12-01): releases are unsigned, so the app does not install updates itself |
 
 ## Automated criteria
 

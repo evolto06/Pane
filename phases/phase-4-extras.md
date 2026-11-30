@@ -62,8 +62,8 @@ AC tags work as in Phase 1. Record manual results in `docs/phase-4-check.md` und
 
 ## 4.11 Updater (`Updater.swift`)
 
-- [ ] **[auto]** The app checks once a day (one request with no identifiers), downloads the update, verifies its Authenticode signature against the expected publisher, and installs it at the next launch. An unsigned or wrongly signed update is rejected.
-- [ ] **[manual]** It shows "Update ready" with a Restart button and never restarts on its own.
+- [ ] **[auto]** The app checks once a day (one request to the GitHub Releases API for the latest release, with no identifiers) and, when that release is newer than the running build, offers its release page. It never downloads or installs anything: releases are unsigned zips, so a self-installing update could not be checked against a publisher. Releases whose page is not on `https://github.com`, drafts and pre-releases are never offered.
+- [ ] **[manual]** It shows "Pane X is available" once per launch with an "Open release page" button that opens the release in a tab, and "Later" hides it.
 
 ---
 
