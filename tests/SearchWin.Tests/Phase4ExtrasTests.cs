@@ -896,6 +896,162 @@ public sealed class Phase4ExtrasTests
         Assert.Equal(0, handler.Count);
     }
 
+    // ---- 4.11 Update and restart ----
+
+    private const string Releases = "https://github.com/evolto06/Pane/releases/download/v2.0.0/";
+
+    private static byte[] ReleaseZip(bool withExe = true)
+    {
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var name in withExe ? new[] { "Pane.exe", "LICENSE", "Pane.dll" } : new[] { "LICENSE" })
+                using (var w = new StreamWriter(zip.CreateEntry(name).Open())) w.Write("new " + name);
+        }
+        return memory.ToArray();
+    }
+
+    private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    private static byte[] ReleaseWithAssets(string rid, string? zipHost = null) =>
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            tag_name = "v2.0.0",
+            html_url = "https://github.com/evolto06/Pane/releases/tag/v2.0.0",
+            draft = false,
+            prerelease = false,
+            assets = new object[]
+            {
+                new { name = $"Pane-2.0.0-{rid}.zip", browser_download_url = (zipHost ?? Releases) + $"Pane-2.0.0-{rid}.zip" },
+                new { name = "SHA256SUMS.txt", browser_download_url = Releases + "SHA256SUMS.txt" }
+            }
+        }));
+
+    private sealed class InstallRig : IDisposable
+    {
+        public TempStoreFolder Store { get; } = new();
+        public TempStoreFolder App { get; } = new();
+        public MapHandler Handler { get; } = new();
+        public List<System.Diagnostics.ProcessStartInfo> Started { get; } = [];
+        public Browser Browser { get; }
+        public int Quits;
+
+        public InstallRig(byte[] zip, string? sumsHash = null, bool releaseFolder = true)
+        {
+            var rid = UpdateCheck.RuntimeId!;
+            var zipName = $"Pane-2.0.0-{rid}.zip";
+            Handler.Responses[UpdateCheck.Feed.AbsoluteUri] = ReleaseWithAssets(rid);
+            Handler.Responses[Releases + zipName] = zip;
+            Handler.Responses[Releases + "SHA256SUMS.txt"] =
+                Encoding.UTF8.GetBytes($"{sumsHash ?? Sha(zip)}  {zipName}\n{new string('0', 64)}  other.zip\n");
+            File.WriteAllText(Path.Combine(App.Path, "Pane.exe"), "old");
+            if (releaseFolder) File.WriteAllText(Path.Combine(App.Path, "LICENSE"), "MIT");
+            Browser = new Browser(new MockTabHostFactory(), Store.Path)
+            {
+                UpdateHandler = Handler,
+                CurrentVersion = new Version(1, 0, 0),
+                AppFolder = App.Path,
+                AppProcessId = 4242,
+                UpdateProcessStarter = info => { Started.Add(info); return true; }
+            };
+            Browser.RestoreSession();
+            Browser.QuitForUpdate += () => Quits++;
+        }
+
+        public void Dispose()
+        {
+            Browser.Dispose();
+            Store.Dispose();
+            App.Dispose();
+        }
+    }
+
+    [Fact]
+    public void P4_11_TheZipForThisPCAndTheChecksumListAreTakenFromTheRelease()
+    {
+        var json = Encoding.UTF8.GetString(ReleaseWithAssets("win-arm64"));
+        var arm = UpdateCheck.Read(json, new Version(1, 0), "win-arm64").Update!;
+        Assert.True(arm.CanInstall);
+        Assert.Equal(Releases + "Pane-2.0.0-win-arm64.zip", arm.Zip);
+        Assert.Equal(Releases + "SHA256SUMS.txt", arm.Sums);
+
+        // No zip for this architecture: the release is still offered, but only as a page.
+        Assert.False(UpdateCheck.Read(json, new Version(1, 0), "win-x64").Update!.CanInstall);
+
+        // A download address off GitHub is ignored.
+        var elsewhere = Encoding.UTF8.GetString(ReleaseWithAssets("win-x64", "https://evil.example/"));
+        Assert.Null(UpdateCheck.Read(elsewhere, new Version(1, 0), "win-x64").Update!.Zip);
+    }
+
+    [Fact]
+    public void P4_11_TheChecksumListIsReadInSha256sumFormat()
+    {
+        var hash = new string('a', 64);
+        Assert.Equal(hash, UpdateInstall.ExpectedHash($"{new string('b', 64)}  x.zip\r\n{hash}  Pane-2.0.0-win-x64.zip\r\n", "Pane-2.0.0-win-x64.zip"));
+        Assert.Equal(hash, UpdateInstall.ExpectedHash($"{hash} *Pane.zip", "Pane.zip"));
+        Assert.Null(UpdateInstall.ExpectedHash($"{hash}  Pane.zip", "Other.zip"));
+        Assert.Null(UpdateInstall.ExpectedHash($"{new string('z', 64)}  Pane.zip", "Pane.zip"));
+    }
+
+    [Fact]
+    public async Task P4_11_UpdateAndRestartDownloadsChecksUnpacksAndHandsOverToTheHelper()
+    {
+        using var rig = new InstallRig(ReleaseZip());
+        await rig.Browser.CheckForUpdateAsync();
+        Assert.Null(rig.Browser.UpdateBlocker);
+        Assert.Single(rig.Handler.Requests); // nothing is downloaded before the button is pressed
+        Assert.Empty(rig.Started);
+
+        Assert.Null(await rig.Browser.UpdateNowAsync());
+        Assert.Equal(1, rig.Quits);
+
+        var staged = Path.Combine(rig.Store.Path, "Updates", "staged-2.0.0");
+        Assert.Equal("new Pane.exe", File.ReadAllText(Path.Combine(staged, "Pane.exe")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(rig.App.Path, "Pane.exe"))); // the helper copies, after Pane exits
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(rig.Store.Path, "Updates"), "*.partial"));
+
+        var helper = Assert.Single(rig.Started);
+        Assert.Equal("powershell.exe", helper.FileName);
+        var args = helper.ArgumentList.ToList();
+        string After(string flag) => args[args.IndexOf(flag) + 1];
+        Assert.Equal("4242", After("-WaitPid"));
+        Assert.Equal(staged, After("-From"));
+        Assert.Equal(rig.App.Path.TrimEnd('\\'), After("-To"));
+        Assert.Equal(Path.Combine(rig.App.Path, "Pane.exe"), After("-Exe"));
+        Assert.Contains("robocopy", File.ReadAllText(After("-File")));
+    }
+
+    [Fact]
+    public async Task P4_11_AnAlteredOrIncompleteDownloadIsRejectedAndPaneStaysOpen()
+    {
+        using (var rig = new InstallRig(ReleaseZip(), sumsHash: new string('0', 64)))
+        {
+            await rig.Browser.CheckForUpdateAsync();
+            Assert.Contains("checksum", await rig.Browser.UpdateNowAsync());
+            Assert.Empty(rig.Started);
+            Assert.Equal(0, rig.Quits);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(rig.Store.Path, "Updates")));
+        }
+        using (var rig = new InstallRig(ReleaseZip(withExe: false)))
+        {
+            await rig.Browser.CheckForUpdateAsync();
+            Assert.Contains("does not contain Pane", await rig.Browser.UpdateNowAsync());
+            Assert.Empty(rig.Started);
+            Assert.False(Directory.Exists(Path.Combine(rig.Store.Path, "Updates", "staged-2.0.0")));
+        }
+    }
+
+    [Fact]
+    public async Task P4_11_ABuildFolderIsNeverUpdatedInPlace()
+    {
+        using var rig = new InstallRig(ReleaseZip(), releaseFolder: false);
+        await rig.Browser.CheckForUpdateAsync();
+        Assert.NotNull(rig.Browser.UpdateBlocker);
+        Assert.NotNull(await rig.Browser.UpdateNowAsync());
+        Assert.Single(rig.Handler.Requests); // only the daily check
+        Assert.Empty(rig.Started);
+    }
+
     // ---- exit criteria: off by default, and the pieces ----
 
     [Fact]
