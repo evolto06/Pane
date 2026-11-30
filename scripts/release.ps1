@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Release wizard for Pane: bumps the version, tests, builds the x64 and ARM64
-    zips, writes SHA256SUMS.txt, then commits, tags, pushes and publishes the
+    zips and setup wizards, writes SHA256SUMS.txt, then commits, tags, pushes and publishes the
     GitHub release, asking before each step that leaves the machine.
 
 .EXAMPLE
@@ -38,6 +38,7 @@ $Arches    = @(
     @{ Rid = 'win-arm64'; Platform = 'ARM64' }
 )
 $Bundled   = @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+$SetupIss  = Join-Path $Root 'installer\Pane.iss'
 
 # ---------------------------------------------------------------- helpers
 
@@ -117,6 +118,15 @@ foreach ($tool in 'git', 'dotnet', 'gh') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Stop-Wizard "$tool is not on PATH." }
 }
 Write-Ok 'git, dotnet and gh are on PATH'
+
+$Iscc = @(
+    (Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object Source),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $Iscc) { Stop-Wizard 'Inno Setup 6 is not installed. Run: winget install JRSoftware.InnoSetup' }
+Write-Ok "Inno Setup: $Iscc"
 
 $status = Get-Git @('status', '--porcelain')
 if ($status -and -not $DryRun) {
@@ -199,10 +209,11 @@ if (-not (Test-Path $NotesFile)) {
 
 | File | For |
 |---|---|
-| ``Pane-$Version-win-x64.zip`` | Most Windows PCs (Intel / AMD) |
-| ``Pane-$Version-win-arm64.zip`` | Windows on ARM (Snapdragon) |
+| ``Pane-$Version-win-x64-setup.exe`` | Install on most Windows PCs (Intel / AMD) |
+| ``Pane-$Version-win-arm64-setup.exe`` | Install on Windows on ARM (Snapdragon) |
+| ``Pane-$Version-win-x64.zip`` / ``-win-arm64.zip`` | Portable, no install |
 
-Unzip anywhere and run ``Pane.exe``. The .NET runtime and Windows App SDK are included; only the WebView2 Runtime is needed, which ships with Windows 10 21H2+ and Windows 11. Check downloads against ``SHA256SUMS.txt``.
+Run the setup and follow the wizard: it installs Pane under Program Files, with a Start menu shortcut and an uninstaller in Settings > Apps. Or unzip a portable zip anywhere and run ``Pane.exe``. The .NET runtime and Windows App SDK are included; only the WebView2 Runtime is needed, which ships with Windows 10 21H2+ and Windows 11. Check downloads against ``SHA256SUMS.txt``.
 
 ## What's new
 
@@ -248,13 +259,15 @@ try {
 
     # ------------------------------------------------------------ 6. build
 
-    Write-Step 'Building the release zips'
+    Write-Step 'Building the release zips and setup wizards'
     $zips = @()
     foreach ($a in $Arches) {
         $out = Join-Path $Artifacts "Pane-$($a.Rid)"
         $zip = Join-Path $Artifacts "Pane-$Version-$($a.Rid).zip"
+        $setup = Join-Path $Artifacts "Pane-$Version-$($a.Rid)-setup.exe"
         if (Test-Path $out) { Remove-Item -Recurse -Force $out }
         if (Test-Path $zip) { Remove-Item -Force $zip }
+        if (Test-Path $setup) { Remove-Item -Force $setup }
 
         Invoke-Native 'dotnet' @('publish', (Join-Path $Root 'src\SearchWin'), '-c', 'Release',
             '-r', $a.Rid, "-p:Platform=$($a.Platform)", '--self-contained', 'true', '-o', $out, '--nologo')
@@ -268,6 +281,11 @@ try {
         $mb = '{0:N1} MB' -f ((Get-Item $zip).Length / 1MB)
         Write-Ok "$(Split-Path -Leaf $zip) ($mb)"
         $zips += $zip
+
+        Invoke-Native $Iscc @('/Q', "/DAppVersion=$Version", "/DRid=$($a.Rid)", "/DSourceDir=$out", "/O$Artifacts", $SetupIss)
+        if (-not (Test-Path $setup)) { Stop-Wizard "$setup was not built." }
+        Write-Ok "$(Split-Path -Leaf $setup) ($('{0:N1} MB' -f ((Get-Item $setup).Length / 1MB)))"
+        $zips += $setup
     }
 
     $sums = Join-Path $Artifacts 'SHA256SUMS.txt'
@@ -296,7 +314,7 @@ try {
 
     Write-Step 'Committing and tagging'
     Invoke-Native 'git' @('-C', $Root, 'add', '--', $Csproj, $Manifest)
-    Invoke-Native 'git' @('-C', $Root, 'commit', '--quiet', '-m', "meta: set the version to $Version")
+    Invoke-Native 'git' @('-C', $Root, 'commit', '--quiet', '-m', "meta(release): set the version to $Version")
     Invoke-Native 'git' @('-C', $Root, 'tag', '-a', $Tag, '-m', "Pane $Version")
     Write-Ok "committed $(Get-Git @('rev-parse', '--short', 'HEAD')) and tagged $Tag (local only)"
 
