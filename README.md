@@ -31,6 +31,20 @@ dotnet build src/SearchWin -c Debug -p:Platform=arm64
 
 The tests target .NET 8 but roll forward to a newer installed runtime, so a machine with only .NET 9 or 10 can run them.
 
+## Release
+
+`scripts/release.ps1` is a step-by-step wizard. It checks the tree and remote, asks for the new version, drafts release notes from the commits since the last tag and opens them in Notepad, sets the version in `SearchWin.csproj` and `app.manifest`, runs the tests, publishes self-contained x64 and ARM64 builds, and writes `artifacts/Pane-<version>-win-<arch>.zip` and `SHA256SUMS.txt`. It then asks before each of these steps: committing and tagging, pushing to the `pane` remote, and creating the GitHub release (or a draft).
+
+```powershell
+# Build and package only; the version files are put back afterwards
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -DryRun
+
+# Full release
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+Options: `-Version X.Y.Z`, `-SkipTests`, `-NoEdit` (use the notes file without opening Notepad), `-Remote`, `-Branch`.
+
 ## Layout
 
 - `src/SearchWin/` — WinUI 3 unpackaged application
@@ -45,5 +59,6 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
   - `Assets/Scripts/` — Embedded JS and CSS injected into pages (find, shortcut bridge, Shield, Hide Elements picker, Reader, dirty/media state)
   - `Assets/Pages/` — the `search://settings`, `search://history` and `search://bookmarks` pages
 - `tests/SearchWin.Tests/` — xUnit tests covering the Phase 1, Phase 2, Phase 3 and Phase 4 `[auto]` acceptance criteria
+- `scripts/release.ps1` — the release wizard
 - `phases/` — Phase specifications
 - `docs/` — Manual verification checklists
