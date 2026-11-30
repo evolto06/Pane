@@ -1,8 +1,8 @@
 // Injected at document creation while Passwords is on (SearchWin). It watches sign-in fields and tells the host
 // three things, and nothing else: a username or password field took focus (with where it is, so the host can
 // offer saved accounts beneath it), a sign-in form was submitted (so the host can ask to save once the sign-in
-// is known to have worked), and the sign-in either finished (the form went away, a navigation or an SPA route)
-// or stalled (the form is still there, so it failed).
+// is known to have worked), and the sign-in either finished (the form went away, a navigation or an SPA route),
+// stalled (the form is still there, so it failed), or was withdrawn (it came back after success was reported).
 // It runs only in the top frame: a frame of another site never gets offers, and never reports a password.
 // __NONCE__ is replaced by the host before injection.
 (function () {
@@ -182,42 +182,73 @@
     }
 
     // After a submit, a successful sign-in removes or hides the form (a navigation, an SPA route, or a
-    // replaced panel). A failed one brings it back. Wait for the page to stay without a visible password
-    // for a moment before saying the sign-in worked; if the form is still visible after a while, say so.
-    function watchSignIn(container, password) {
+    // replaced panel). A failed one brings it back. A form that is only hidden may be a spinner in front
+    // of a failed sign-in, so it has to stay hidden longer than one that was removed. After reporting
+    // success, keep watching for a while and withdraw the question if a password field comes back.
+    function watchSignIn(container, password, attempt) {
         stopWatching();
         var started = Date.now();
         var quietSince = 0;
+        var reported = false;
         var stopped = false;
         var scheduled = false;
         var observer = null;
         var timer = 0;
 
-        function originalGone() {
-            return !container.isConnected || !visible(password);
+        function originalDetached() {
+            return !container.isConnected;
         }
 
-        function finish(message) {
-            if (stopped) return;
+        function originalGone() {
+            return originalDetached() || !visible(password);
+        }
+
+        function stop() {
             stopped = true;
             if (observer) observer.disconnect();
             if (timer) clearInterval(timer);
+        }
+
+        function withdrawIfBack() {
+            // Success meant no visible password field; one now means the sign-in came back.
+            if (!hasPasswordField() && !visible(password)) return false;
+            stop();
             watching = null;
-            post(message);
+            post({ op: "withdraw", attempt: attempt });
+            return true;
         }
 
         function check() {
             if (stopped) return;
+            var now = Date.now();
+
+            if (reported) {
+                if (withdrawIfBack()) return;
+                // Long enough after a submit to catch a slow spinner that ends in the form again.
+                if (now - started >= 20000) {
+                    stop();
+                    watching = null;
+                }
+                return;
+            }
+
             if (originalGone() && !hasPasswordField()) {
-                if (!quietSince) quietSince = Date.now();
-                if (Date.now() - quietSince >= 1800 && Date.now() - started >= 1200) {
-                    finish({ op: "loaded", hasPasswordForm: false });
+                if (!quietSince) quietSince = now;
+                var quietNeeded = originalDetached() ? 1800 : 5000;
+                if (now - quietSince >= quietNeeded && now - started >= 1200) {
+                    reported = true;
+                    post({ op: "loaded", hasPasswordForm: false, attempt: attempt });
                     return;
                 }
             } else {
                 quietSince = 0;
             }
-            if (Date.now() - started >= 12000) finish({ op: "stalled" });
+
+            if (now - started >= 12000) {
+                stop();
+                watching = null;
+                post({ op: "stalled", attempt: attempt });
+            }
         }
 
         // A page can change hundreds of nodes while a login runs; one check per quiet moment is enough.
@@ -238,13 +269,7 @@
             attributeFilter: ["type", "style", "class", "hidden"]
         });
         timer = setInterval(check, 500);
-        watching = {
-            stop: function () {
-                stopped = true;
-                if (observer) observer.disconnect();
-                if (timer) clearInterval(timer);
-            }
-        };
+        watching = { stop: stop };
         check();
     }
 
@@ -257,14 +282,19 @@
     // The document is going away; a full navigation reports through its own page load.
     window.addEventListener("pagehide", stopWatching, { once: true });
 
+    function newAttempt() {
+        return "a" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    }
+
     function report(container) {
         var password = signInPassword(container);
         if (!password || !password.value) return;
 
         var user = usernameFor(password);
+        var attempt = newAttempt();
         submitted = true;
-        post({ op: "submit", username: user ? user.value : "", password: password.value });
-        watchSignIn(container, password);
+        post({ op: "submit", username: user ? user.value : "", password: password.value, attempt: attempt });
+        watchSignIn(container, password, attempt);
     }
 
     document.addEventListener("focusin", function (e) {
@@ -300,8 +330,10 @@
         }
     }, true);
 
-    // Some frameworks call form.submit() directly, which fires no submit event. Only forms that
-    // look like a sign-in are reported.
+    // Some frameworks call form.submit() directly, which fires no submit event, so this wrapper
+    // catches those logins. It runs in the page's own world, so a page can see that submit was
+    // replaced (its toString no longer reads [native code]) and can put the original back. That is
+    // a small fingerprinting signal; it sends nothing to the page and only reads sign-in forms.
     try {
         var nativeSubmit = HTMLFormElement.prototype.submit;
         HTMLFormElement.prototype.submit = function () {

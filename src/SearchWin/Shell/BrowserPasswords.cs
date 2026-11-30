@@ -74,6 +74,9 @@ public sealed partial class Browser
             !FillPolicy.SameOrigin(from, page))
             return;
 
+        // One sign-in attempt can send several messages; the id keeps an old answer from a newer one.
+        var attempt = root.TryGetProperty("attempt", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() ?? "" : "";
+
         switch (op)
         {
             case "focus":
@@ -89,12 +92,12 @@ public sealed partial class Browser
                 if (tab.IsPrivate || FillPolicy.SiteOf(page) is not { } site) return;
                 var username = root.TryGetProperty("username", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() ?? "" : "";
                 var password = root.TryGetProperty("password", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "";
-                _loginWatch.Submitted(tab.Id, site, username, password);
+                _loginWatch.Submitted(tab.Id, site, username, password, attempt);
                 break;
 
             case "loaded":
                 var hasForm = root.TryGetProperty("hasPasswordForm", out var h) && h.ValueKind == JsonValueKind.True;
-                if (_loginWatch.Loaded(tab.Id, FillPolicy.SiteOf(page), hasForm) is not { } pending) return;
+                if (_loginWatch.Loaded(tab.Id, FillPolicy.SiteOf(page), hasForm, attempt) is not { } pending) return;
                 // Already saved exactly as typed: nothing to ask.
                 var saved = SavedPasswords.PasswordToFill(page, null, pending.Site, pending.Username);
                 if (saved == pending.Password) return;
@@ -104,7 +107,18 @@ public sealed partial class Browser
 
             case "stalled":
                 // The form came back (or never went away): this was not a sign-in that worked.
-                _loginWatch.Forget(tab.Id);
+                _loginWatch.ForgetIf(tab.Id, attempt);
+                break;
+
+            case "withdraw":
+                // The form came back after success was reported. Withdraw the question if it is still open.
+                _loginWatch.ForgetIf(tab.Id, attempt);
+                if (CurrentSavePrompt is { } shown && shown.Login.Tab == tab.Id &&
+                    LoginTracker.MatchesAttempt(shown.Login.Attempt, attempt))
+                {
+                    CurrentSavePrompt = null;
+                    PasswordUiChanged?.Invoke();
+                }
                 break;
         }
     }

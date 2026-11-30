@@ -435,6 +435,49 @@ public sealed class Phase4ExtrasTests
     }
 
     [Fact]
+    public void P4_02_WithdrawCoversAPendingOrShownSignIn()
+    {
+        using var temp = new TempStoreFolder();
+        using var browser = Open(temp, "passwords");
+        var tab = browser.NewTab(new Uri("https://example.com/login"));
+
+        // The page withdrew before the loaded message: nothing is held, so nothing is offered.
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"submit","origin":"https://example.com","username":"me","password":"pw","attempt":"a1"}"""));
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"withdraw","origin":"https://example.com","attempt":"a1"}"""));
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"loaded","origin":"https://example.com","hasPasswordForm":false,"attempt":"a1"}"""));
+        Assert.Null(browser.CurrentSavePrompt);
+
+        // The prompt was already shown: a withdraw takes it back.
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"submit","origin":"https://example.com","username":"me","password":"pw","attempt":"a2"}"""));
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"loaded","origin":"https://example.com","hasPasswordForm":false,"attempt":"a2"}"""));
+        Assert.NotNull(browser.CurrentSavePrompt);
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"withdraw","origin":"https://example.com","attempt":"a2"}"""));
+        Assert.Null(browser.CurrentSavePrompt);
+        Assert.Empty(browser.SavedPasswords.All());
+    }
+
+    [Fact]
+    public void P4_02_AnOlderAttemptCannotStallOrWithdrawANewerOne()
+    {
+        using var temp = new TempStoreFolder();
+        using var browser = Open(temp, "passwords");
+        var tab = browser.NewTab(new Uri("https://example.com/login"));
+
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"submit","origin":"https://example.com","username":"me","password":"old","attempt":"a1"}"""));
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"submit","origin":"https://example.com","username":"me","password":"new","attempt":"a2"}"""));
+        // Late messages from the first attempt must leave the second alone.
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"stalled","origin":"https://example.com","attempt":"a1"}"""));
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"loaded","origin":"https://example.com","hasPasswordForm":false,"attempt":"a2"}"""));
+        Assert.NotNull(browser.CurrentSavePrompt);
+
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"withdraw","origin":"https://example.com","attempt":"a1"}"""));
+        Assert.NotNull(browser.CurrentSavePrompt);
+
+        browser.HandlePageMessage(tab, Json("""{"type":"form","op":"withdraw","origin":"https://example.com","attempt":"a2"}"""));
+        Assert.Null(browser.CurrentSavePrompt);
+    }
+
+    [Fact]
     public void P4_02_SavePromptBelongsToTheActiveTab()
     {
         using var temp = new TempStoreFolder();
