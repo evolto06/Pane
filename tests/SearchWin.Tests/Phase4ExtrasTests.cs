@@ -913,19 +913,26 @@ public sealed class Phase4ExtrasTests
 
     private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static byte[] ReleaseWithAssets(string rid, string? zipHost = null) =>
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+    private static byte[] ReleaseWithAssets(string rid, string? zipHost = null, bool withSetup = true)
+    {
+        var assets = new List<object>
+        {
+            new { name = $"Pane-2.0.0-{rid}.zip", browser_download_url = (zipHost ?? Releases) + $"Pane-2.0.0-{rid}.zip" },
+            new { name = "SHA256SUMS.txt", browser_download_url = Releases + "SHA256SUMS.txt" }
+        };
+        if (withSetup)
+            assets.Add(new { name = $"Pane-2.0.0-{rid}-setup.exe", browser_download_url = Releases + $"Pane-2.0.0-{rid}-setup.exe" });
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             tag_name = "v2.0.0",
             html_url = "https://github.com/evolto06/Pane/releases/tag/v2.0.0",
             draft = false,
             prerelease = false,
-            assets = new object[]
-            {
-                new { name = $"Pane-2.0.0-{rid}.zip", browser_download_url = (zipHost ?? Releases) + $"Pane-2.0.0-{rid}.zip" },
-                new { name = "SHA256SUMS.txt", browser_download_url = Releases + "SHA256SUMS.txt" }
-            }
+            assets
         }));
+    }
+
+    private static readonly byte[] SetupBytes = Encoding.UTF8.GetBytes("MZ pretend setup");
 
     private sealed class InstallRig : IDisposable
     {
@@ -936,16 +943,19 @@ public sealed class Phase4ExtrasTests
         public Browser Browser { get; }
         public int Quits;
 
-        public InstallRig(byte[] zip, string? sumsHash = null, bool releaseFolder = true)
+        public InstallRig(byte[] zip, string? sumsHash = null, bool releaseFolder = true, bool installed = false, bool withSetup = true)
         {
             var rid = UpdateCheck.RuntimeId!;
             var zipName = $"Pane-2.0.0-{rid}.zip";
-            Handler.Responses[UpdateCheck.Feed.AbsoluteUri] = ReleaseWithAssets(rid);
+            var setupName = $"Pane-2.0.0-{rid}-setup.exe";
+            Handler.Responses[UpdateCheck.Feed.AbsoluteUri] = ReleaseWithAssets(rid, withSetup: withSetup);
             Handler.Responses[Releases + zipName] = zip;
-            Handler.Responses[Releases + "SHA256SUMS.txt"] =
-                Encoding.UTF8.GetBytes($"{sumsHash ?? Sha(zip)}  {zipName}\n{new string('0', 64)}  other.zip\n");
+            Handler.Responses[Releases + setupName] = SetupBytes;
+            Handler.Responses[Releases + "SHA256SUMS.txt"] = Encoding.UTF8.GetBytes(
+                $"{sumsHash ?? Sha(zip)}  {zipName}\n{sumsHash ?? Sha(SetupBytes)}  {setupName}\n{new string('0', 64)}  other.zip\n");
             File.WriteAllText(Path.Combine(App.Path, "Pane.exe"), "old");
             if (releaseFolder) File.WriteAllText(Path.Combine(App.Path, "LICENSE"), "MIT");
+            if (installed) File.WriteAllText(Path.Combine(App.Path, "unins000.exe"), "uninstaller");
             Browser = new Browser(new MockTabHostFactory(), Store.Path)
             {
                 UpdateHandler = Handler,
@@ -1050,6 +1060,60 @@ public sealed class Phase4ExtrasTests
         Assert.NotNull(await rig.Browser.UpdateNowAsync());
         Assert.Single(rig.Handler.Requests); // only the daily check
         Assert.Empty(rig.Started);
+    }
+
+    [Fact]
+    public async Task P4_11_AnInstalledCopyUpdatesByRunningTheCheckedSetupSilently()
+    {
+        using var rig = new InstallRig(ReleaseZip(), installed: true, releaseFolder: false);
+        await rig.Browser.CheckForUpdateAsync();
+        Assert.Null(rig.Browser.UpdateBlocker);
+        Assert.True(rig.Browser.UpdateAsksForApproval);
+
+        Assert.Null(await rig.Browser.UpdateNowAsync());
+        Assert.Equal(1, rig.Quits);
+        var setupName = $"Pane-2.0.0-{UpdateCheck.RuntimeId}-setup.exe";
+        Assert.DoesNotContain(rig.Handler.Requests, r => r.RequestUri!.AbsoluteUri.EndsWith(".zip")); // the setup, not the zip
+        var setup = Path.Combine(rig.Store.Path, "Updates", setupName);
+        Assert.Equal(SetupBytes, File.ReadAllBytes(setup));
+
+        var args = Assert.Single(rig.Started).ArgumentList.ToList();
+        Assert.Equal(setup, args[args.IndexOf("-Setup") + 1]);
+        Assert.DoesNotContain("-From", args);
+        Assert.Equal(Path.Combine(rig.App.Path, "Pane.exe"), args[args.IndexOf("-Exe") + 1]);
+    }
+
+    [Fact]
+    public async Task P4_11_AnInstalledCopyWithoutASetupInTheReleaseOrWithAnAlteredSetupIsNotUpdated()
+    {
+        using (var rig = new InstallRig(ReleaseZip(), installed: true, withSetup: false))
+        {
+            await rig.Browser.CheckForUpdateAsync();
+            Assert.NotNull(rig.Browser.UpdateBlocker);
+            Assert.NotNull(await rig.Browser.UpdateNowAsync());
+            Assert.Empty(rig.Started);
+        }
+        using (var rig = new InstallRig(ReleaseZip(), installed: true, sumsHash: new string('0', 64)))
+        {
+            await rig.Browser.CheckForUpdateAsync();
+            Assert.Contains("checksum", await rig.Browser.UpdateNowAsync());
+            Assert.Empty(rig.Started);
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(rig.Store.Path, "Updates")));
+        }
+    }
+
+    [Fact]
+    public void P4_11_TheSetupScriptInstallsUnderProgramFilesAndNeverStartsPaneElevated()
+    {
+        var iss = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "installer", "Pane.iss"));
+        Assert.Contains(@"DefaultDirName={autopf}\Pane", iss);
+        Assert.Contains("PrivilegesRequired=admin", iss);
+        Assert.Contains("D18CD2FC-CDCB-479B-84FD-8CAC99FB11C6", iss); // the AppId later setups find the install by
+        Assert.Contains("runasoriginaluser", iss);
+        Assert.Contains("Local\\SearchWin_SingleInstance_v1_Mutex", iss);
+        Assert.DoesNotContain("[UninstallDelete]\r\nType: filesandordirs", iss);
+        Assert.Equal("Pane-2.0.0-win-x64-setup.exe", UpdateCheck.SetupName("2.0.0", "win-x64"));
+        Assert.Contains("OutputBaseFilename=Pane-{#AppVersion}-{#Rid}-setup", iss);
     }
 
     // ---- exit criteria: off by default, and the pieces ----

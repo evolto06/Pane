@@ -143,3 +143,16 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
     }
 }
+
+internal static class TestPaths
+{
+    /// <summary>The folder holding SearchWin.sln, found by walking up from the test binaries.</summary>
+    public static string RepoRoot { get; } = Find();
+
+    private static string Find()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "SearchWin.sln"))) dir = dir.Parent;
+        return dir?.FullName ?? throw new DirectoryNotFoundException("Could not locate SearchWin.sln above " + AppContext.BaseDirectory);
+    }
+}
