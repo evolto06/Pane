@@ -6,11 +6,15 @@ namespace SearchWin.Updater;
 
 /// <summary>
 /// A release newer than this build: its version, its page, and (when the release has them) the zip for this
-/// machine's architecture and the release's SHA256SUMS.txt, which make a one-click update possible.
+/// machine's architecture, its setup wizard, and the release's SHA256SUMS.txt, which make a one-click update possible.
 /// </summary>
-public sealed record AvailableUpdate(string Version, string Page, string? Zip = null, string? Sums = null)
+public sealed record AvailableUpdate(string Version, string Page, string? Zip = null, string? Sums = null, string? Setup = null)
 {
+    /// <summary>A portable copy (unzipped by hand) updates from the zip.</summary>
     public bool CanInstall => Zip is not null && Sums is not null;
+
+    /// <summary>A copy installed by the setup wizard updates by running the new setup.</summary>
+    public bool CanRunSetup => Setup is not null && Sums is not null;
 }
 
 public enum UpdateOutcome
@@ -91,6 +95,8 @@ public sealed class UpdateCheck
 
     public static string ZipName(string version, string rid) => $"Pane-{version}-{rid}.zip";
 
+    public static string SetupName(string version, string rid) => $"Pane-{version}-{rid}-setup.exe";
+
     public const string SumsName = "SHA256SUMS.txt";
 
     /// <summary>Reads a GitHub release ("tag_name" like v1.2.3, "html_url", "assets") against the running version.</summary>
@@ -112,8 +118,9 @@ public sealed class UpdateCheck
         var shown = Show(version);
         if (version <= Normalize(current)) return new UpdateResult(UpdateOutcome.UpToDate);
         var zip = rid is null ? null : Asset(root, ZipName(shown, rid));
+        var setup = rid is null ? null : Asset(root, SetupName(shown, rid));
         var sums = Asset(root, SumsName);
-        return new UpdateResult(UpdateOutcome.Available, new AvailableUpdate(shown, page.AbsoluteUri, zip, sums));
+        return new UpdateResult(UpdateOutcome.Available, new AvailableUpdate(shown, page.AbsoluteUri, zip, sums, setup));
     }
 
     /// <summary>The download address of the release file with exactly this name, if it is an https address on GitHub.</summary>

@@ -513,7 +513,8 @@ public sealed partial class MainWindow
         var blocker = _browser.UpdateBlocker;
         stack.Children.Add(Label($"Pane {update.Version} is available", "PaletteInkBrush", 14, bold: true));
         var status = Label(blocker is null
-            ? $"You have {current}. Pane closes, updates and opens again with your tabs."
+            ? $"You have {current}. Pane closes, updates and opens again with your tabs." +
+              (_browser.UpdateAsksForApproval ? " Windows will ask for permission to install it." : "")
             : $"You have {current}. {blocker} Download the zip from the release page and unzip it over this one.");
         stack.Children.Add(status);
 

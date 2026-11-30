@@ -88,12 +88,10 @@ public sealed partial class Browser
     public int AppProcessId { get; set; } = Environment.ProcessId;
 
     /// <summary>Why "Update and restart" is not offered for the newer release, or null when it is.</summary>
-    public string? UpdateBlocker => NewerRelease switch
-    {
-        null => "Pane is up to date.",
-        { CanInstall: false } => "This release has no download for this PC.",
-        _ => UpdateInstall.Blocker(AppFolder)
-    };
+    public string? UpdateBlocker => NewerRelease is { } update ? UpdateInstall.Blocker(AppFolder, update) : "Pane is up to date.";
+
+    /// <summary>Installed by the setup wizard: updating runs the new setup, and Windows asks for administrator approval.</summary>
+    public bool UpdateAsksForApproval => UpdateInstall.InstalledBySetup(AppFolder);
 
     public bool Updating { get; private set; }
 
@@ -112,7 +110,7 @@ public sealed partial class Browser
         Updating = true;
         try
         {
-            var result = await Installer.DownloadAsync(update, progress);
+            var result = await Installer.DownloadAsync(update, AppFolder, progress);
             if (result.Staged is not { } staged) return result.Error ?? "The update could not be downloaded.";
             if (!Installer.Apply(staged, AppFolder, AppProcessId)) return "The update could not be started.";
             QuitForUpdate?.Invoke();
