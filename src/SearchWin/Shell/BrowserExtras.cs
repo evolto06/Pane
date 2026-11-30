@@ -49,7 +49,7 @@ public sealed partial class Browser
         // Pages get (or lose) their scripts and shortcut keys from their next document.
         RefreshAllPageScripts();
         if (key == "extensions") _ = SyncExtensionsAsync();
-        if (key == "passwords" && !on) ClearPasswordUi();
+        if (key == "passwords" && !on) ClearPasswords();
         if (key == "liveFolders") OnPropertyChanged(nameof(Extras));
         OnPropertyChanged(nameof(Settings));
         ExtrasChanged?.Invoke();

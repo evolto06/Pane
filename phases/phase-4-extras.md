@@ -19,7 +19,8 @@ AC tags work as in Phase 1. Record manual results in `docs/phase-4-check.md` und
 ## 4.2 Passwords (upstream: `Vault.swift`, `Passwords.swift`, `Forms.swift`)
 
 - [ ] **[auto]** Credentials are stored only in Credential Manager (`PasswordVault`), tagged with the app's resource name. No password ever goes into JSON or logs.
-- [ ] **[manual]** The app offers to save only after a sign-in actually succeeds (a navigation after the form is submitted, without the form coming back).
+- [ ] **[manual]** The app offers to save only after a sign-in actually succeeds: a navigation after the form is submitted, or a single-page app removing the form, without the form coming back. A failed sign-in (the form comes back) is dropped and does not prompt.
+- [ ] **[auto]** A sign-in that stalls (the form is still there after the wait) is dropped; a later navigation on the same site does not prompt.
 - [ ] **[manual]** Saved accounts are offered under a focused password or username field for **that site only**, and nothing is filled until you pick one.
 - [ ] **[auto]** A saved password is never offered to a different registrable domain or inside a cross-origin iframe (port upstream's security tests).
 - [ ] **[manual]** Passwords can be imported from a Chrome or Edge CSV export. Copying a saved password requires Windows Hello.

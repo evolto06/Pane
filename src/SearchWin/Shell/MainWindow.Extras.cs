@@ -340,7 +340,7 @@ public sealed partial class MainWindow
 
     private void RefreshPasswordUi()
     {
-        if (_browser.CurrentOffer is { } offer && offer.Tab == _browser.ActiveTabId)
+        if (_browser.ActiveOffer is { } offer)
         {
             if (_offerCard is null)
             {
@@ -374,7 +374,7 @@ public sealed partial class MainWindow
             _offerCard.Visibility = Visibility.Collapsed;
         }
 
-        if (_browser.CurrentSavePrompt is { } prompt)
+        if (_browser.ActiveSavePrompt is { } prompt)
         {
             _saveCard ??= NewCard(320);
             var stack = new StackPanel { Spacing = 8, Padding = new Thickness(14) };

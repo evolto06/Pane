@@ -21,6 +21,12 @@ public sealed partial class Browser
     public PasswordOffer? CurrentOffer { get; private set; }
     public SavePrompt? CurrentSavePrompt { get; private set; }
 
+    /// <summary>The offer under the focused field, only while its tab is the one in front.</summary>
+    public PasswordOffer? ActiveOffer => CurrentOffer is { } offer && offer.Tab == ActiveTabId ? offer : null;
+
+    /// <summary>The question to save, only while its tab is the one in front.</summary>
+    public SavePrompt? ActiveSavePrompt => CurrentSavePrompt is { } prompt && prompt.Login.Tab == ActiveTabId ? prompt : null;
+
     public bool PasswordsEnabled => Extras.Passwords;
 
     /// <summary>What the last import said (counts only).</summary>
@@ -29,11 +35,30 @@ public sealed partial class Browser
     /// <summary>Raised when the offer under a field or the question to save appeared or went.</summary>
     public event Action? PasswordUiChanged;
 
-    private void ClearPasswordUi()
+    private void ClearPasswords()
     {
+        _loginWatch.ForgetAll();
         CurrentOffer = null;
         CurrentSavePrompt = null;
         PasswordUiChanged?.Invoke();
+    }
+
+    /// <summary>The tab is gone: so is anything held or asked for it.</summary>
+    private void ForgetTabPasswords(Guid tab)
+    {
+        _loginWatch.Forget(tab);
+        var changed = false;
+        if (CurrentOffer is { } offer && offer.Tab == tab)
+        {
+            CurrentOffer = null;
+            changed = true;
+        }
+        if (CurrentSavePrompt is { } prompt && prompt.Login.Tab == tab)
+        {
+            CurrentSavePrompt = null;
+            changed = true;
+        }
+        if (changed) PasswordUiChanged?.Invoke();
     }
 
     /// <summary>A message from forms.js (already checked for the page's secret).</summary>
@@ -76,6 +101,11 @@ public sealed partial class Browser
                 CurrentSavePrompt = new SavePrompt(pending, saved is not null);
                 PasswordUiChanged?.Invoke();
                 break;
+
+            case "stalled":
+                // The form came back (or never went away): this was not a sign-in that worked.
+                _loginWatch.Forget(tab.Id);
+                break;
         }
     }
 
@@ -101,14 +131,13 @@ public sealed partial class Browser
         PasswordUiChanged?.Invoke();
     }
 
-    /// <summary>"Save": the sign-in that worked goes to Credential Manager.</summary>
+    /// <summary>"Save": the sign-in that worked goes to Credential Manager, for the site it was typed on.</summary>
     public bool SavePendingLogin()
     {
         if (CurrentSavePrompt is not { } prompt) return false;
         CurrentSavePrompt = null;
         PasswordUiChanged?.Invoke();
-        var page = Tabs.FirstOrDefault(t => t.Id == prompt.Login.Tab)?.Url;
-        return page is not null && SavedPasswords.Save(page, prompt.Login.Username, prompt.Login.Password);
+        return SavedPasswords.Save(prompt.Login.Site, prompt.Login.Username, prompt.Login.Password);
     }
 
     public void DismissSavePrompt()

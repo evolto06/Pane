@@ -4,8 +4,9 @@ namespace SearchWin.Passwords;
 public sealed record PendingLogin(Guid Tab, string Site, string Username, string Password);
 
 /// <summary>
-/// The app offers to save only after a sign-in actually succeeded: a sign-in form was submitted, and the
-/// next page that loads in that tab is not a sign-in form again (a failed sign-in brings the form back).
+/// The app offers to save only after a sign-in actually succeeded: a sign-in form was submitted, and either
+/// the next page that loads in that tab is not a sign-in form again, or a single-page app removed the form
+/// without a navigation. A failed sign-in brings the form back, and is dropped.
 /// The typed password is held in memory only, for this one decision, and is dropped whatever it is.
 /// </summary>
 public sealed class LoginTracker
@@ -32,4 +33,7 @@ public sealed class LoginTracker
     public bool Has(Guid tab) => _pending.ContainsKey(tab);
 
     public void Forget(Guid tab) => _pending.Remove(tab);
+
+    /// <summary>The feature was turned off: drop everything held for every tab.</summary>
+    public void ForgetAll() => _pending.Clear();
 }

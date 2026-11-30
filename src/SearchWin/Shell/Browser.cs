@@ -347,6 +347,8 @@ public sealed partial class Browser : ObservableObject, IDisposable
         if (index < 0)
             return;
 
+        ForgetTabPasswords(tab.Id);
+
         // Pinned tabs are NEVER removed by Ctrl+W; they return to their home URL and deselect.
         if (tab.IsPinned)
         {
@@ -1034,7 +1036,12 @@ public sealed partial class Browser : ObservableObject, IDisposable
 
     public void HandleEscape()
     {
-        if (CurrentOffer is not null)
+        if (ActiveSavePrompt is not null)
+        {
+            DismissSavePrompt();
+            return;
+        }
+        if (ActiveOffer is not null)
         {
             DismissOffer();
             return;
