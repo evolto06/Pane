@@ -4,7 +4,11 @@ A minimal Windows browser built on WinUI 3, WebView2, and .NET 8, modeled after 
 
 ## Download
 
-Get the zip for your machine (x64 or ARM64) from the [Releases](../../releases) page, unzip it anywhere, and run `Pane.exe`. It carries its own .NET runtime; only the WebView2 Runtime is needed. Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
+From the [Releases](../../releases) page, get `Pane-<version>-win-x64-setup.exe` (or `win-arm64` for Windows on ARM) and run it. The wizard installs Pane under Program Files (it asks for administrator approval), adds a Start menu shortcut and, if you want, a desktop one, and registers an uninstaller in Settings > Apps. After that, "Update and restart" on the update card runs each new setup for you.
+
+For a portable copy, unzip `Pane-<version>-win-<arch>.zip` anywhere and run `Pane.exe`; it updates itself in place.
+
+Pane carries its own .NET runtime; only the WebView2 Runtime is needed. Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
 
 The source folders and namespaces still use the old working name `SearchWin`, and settings live in `%LOCALAPPDATA%\SearchWin\`.
 
@@ -33,7 +37,7 @@ The tests target .NET 8 but roll forward to a newer installed runtime, so a mach
 
 ## Release
 
-`scripts/release.ps1` is a step-by-step wizard. It checks the tree and remote, asks for the new version, drafts release notes from the commits since the last tag and opens them in Notepad, sets the version in `SearchWin.csproj` and `app.manifest`, runs the tests, publishes self-contained x64 and ARM64 builds, and writes `artifacts/Pane-<version>-win-<arch>.zip` and `SHA256SUMS.txt`. It then asks before each of these steps: committing and tagging, pushing to the `pane` remote, and creating the GitHub release (or a draft).
+`scripts/release.ps1` is a step-by-step wizard. It checks the tree and remote, asks for the new version, drafts release notes from the commits since the last tag and opens them in Notepad, sets the version in `SearchWin.csproj` and `app.manifest`, runs the tests, publishes self-contained x64 and ARM64 builds, and writes `artifacts/Pane-<version>-win-<arch>.zip`, the setup wizards `artifacts/Pane-<version>-win-<arch>-setup.exe` (from `installer/Pane.iss`; needs Inno Setup 6: `winget install JRSoftware.InnoSetup`), and `SHA256SUMS.txt`. It then asks before each of these steps: committing and tagging, pushing to the `pane` remote, and creating the GitHub release (or a draft).
 
 ```powershell
 # Build and package only; the version files are put back afterwards
