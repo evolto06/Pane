@@ -37,6 +37,9 @@ public sealed class ExtrasSettings
     /// <summary>When the updater last asked (UTC). Written only by the updater.</summary>
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
+    /// <summary>The newer release the last check found, so it is shown at the next launch without asking again.</summary>
+    public SearchWin.Updater.AvailableUpdate? AvailableUpdate { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 

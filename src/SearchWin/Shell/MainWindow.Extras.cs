@@ -9,6 +9,7 @@ using SearchWin.Passwords;
 using SearchWin.Permissions;
 using SearchWin.Popups;
 using SearchWin.Tabs;
+using SearchWin.Updater;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -39,8 +40,7 @@ public sealed partial class MainWindow
         _browser.SiteStyleEditorRequested += site => DispatcherQueue.TryEnqueue(() => ShowStyleEditor(site));
         _browser.CaptureRequested += mode => DispatcherQueue.TryEnqueue(() => _ = RunCaptureAsync(mode));
         _browser.PasswordUiChanged += () => DispatcherQueue.TryEnqueue(RefreshPasswordUi);
-        _browser.UpdateReady += () => DispatcherQueue.TryEnqueue(ShowUpdateToast);
-        _browser.RestartRequested += RestartApp;
+        _browser.UpdateAvailable += () => DispatcherQueue.TryEnqueue(ShowUpdateToast);
         _browser.PermissionPrompt = AskPermissionAsync;
         _browser.FolderPicker = PickFolderAsync;
         _browser.CsvPicker = PickCsvAsync;
@@ -504,33 +504,21 @@ public sealed partial class MainWindow
 
     private void ShowUpdateToast()
     {
-        if (_browser.ReadyUpdate is not { } update) return;
+        if (_browser.NewerRelease is not { } update) return;
         _updateToast ??= NewCard(300, HorizontalAlignment.Right, VerticalAlignment.Bottom);
         var stack = new StackPanel { Spacing = 8, Padding = new Thickness(14) };
-        stack.Children.Add(Label("Update ready", "PaletteInkBrush", 14, bold: true));
-        stack.Children.Add(Label($"Version {update.Version} installs when Pane starts again. Nothing restarts until you say so."));
+        stack.Children.Add(Label($"Pane {update.Version} is available", "PaletteInkBrush", 14, bold: true));
+        stack.Children.Add(Label($"You have {UpdateCheck.Show(UpdateCheck.Normalize(_browser.CurrentVersion))}. Download the new zip from the release page and unzip it over this one."));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(TextButton("Restart", () => _browser.RestartForUpdate()));
+        buttons.Children.Add(TextButton("Open release page", () =>
+        {
+            _updateToast.Visibility = Visibility.Collapsed;
+            _browser.OpenUpdatePage();
+        }));
         buttons.Children.Add(TextButton("Later", () => _updateToast.Visibility = Visibility.Collapsed, quiet: true));
         stack.Children.Add(buttons);
         _updateToast.Child = stack;
         _updateToast.Visibility = Visibility.Visible;
-    }
-
-    private void RestartApp()
-    {
-        try
-        {
-            var exe = Environment.ProcessPath;
-            if (exe is null) return;
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
-                $"/c timeout /t 2 /nobreak >nul & start \"\" \"{exe}\"") { CreateNoWindow = true, UseShellExecute = false });
-            Close();
-        }
-        catch
-        {
-            // Could not start again: the app stays open.
-        }
     }
 
     // ---- pickers ----

@@ -5,37 +5,38 @@ using SearchWin.Updater;
 
 namespace SearchWin.Shell;
 
-/// <summary>The updater (on by default): one check a day, "Update ready", and a Restart that only the person presses.</summary>
+/// <summary>
+/// The updater (on by default), notify-only: one check a day, "Pane X is available", and a button that opens the
+/// release page in a tab. Nothing is downloaded, installed or restarted by the app.
+/// </summary>
 public sealed partial class Browser
 {
-    private UpdateManager? _updates;
-
-    /// <summary>
-    /// Where updates come from. Empty until a feed and a code-signing publisher exist (see <see cref="UpdaterConfig"/>);
-    /// with it empty the updater makes no request at all.
-    /// </summary>
-    public UpdaterConfig UpdaterSettings { get; set; } = UpdaterConfig.Unconfigured;
-
-    public IUpdateVerifier? UpdateVerifier { get; set; }
+    private UpdateCheck? _updates;
+    private string? _announced;
 
     public System.Net.Http.HttpMessageHandler? UpdateHandler { get; set; }
 
     public Version CurrentVersion { get; set; } =
         System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(0, 0, 0, 0);
 
-    public UpdateManager Updates =>
-        _updates ??= new UpdateManager(_storeRoot, UpdaterSettings, CurrentVersion, UpdateVerifier, UpdateHandler);
+    public UpdateCheck Updates => _updates ??= new UpdateCheck(CurrentVersion, UpdateHandler);
 
-    public PendingUpdate? ReadyUpdate { get; private set; }
+    /// <summary>A newer release than this build, from the last check (kept across launches), or null.</summary>
+    public AvailableUpdate? NewerRelease
+    {
+        get
+        {
+            if (Extras.AvailableUpdate is not { } u) return null;
+            return UpdateCheck.ParseVersion(u.Version) is { } v && v > UpdateCheck.Normalize(CurrentVersion) ? u : null;
+        }
+    }
+
     public string UpdateNotice { get; private set; } = "";
 
-    /// <summary>Raised when "Update ready" should show.</summary>
-    public event Action? UpdateReady;
+    /// <summary>Raised once per run for each newer version found: the window shows "Pane X is available".</summary>
+    public event Action? UpdateAvailable;
 
-    /// <summary>Raised when the person pressed Restart; the window starts the app again. Nothing raises it by itself.</summary>
-    public event Action? RestartRequested;
-
-    /// <summary>At launch and now and then: asks if a day has passed since the last time.</summary>
+    /// <summary>At launch and now and then: asks only if a day has passed since the last time.</summary>
     public async Task CheckForUpdateAsync(DateTimeOffset? now = null)
     {
         if (!Extras.Updater) return;
@@ -45,20 +46,35 @@ public sealed partial class Browser
             Extras.LastUpdateCheck = at;
             _settingsStore.Save();
         });
-        UpdateNotice = result.Message ?? "";
-        if (result.Outcome == UpdateOutcome.Ready || Updates.Pending() is not null)
+
+        switch (result.Outcome)
         {
-            ReadyUpdate = Updates.Pending();
-            if (ReadyUpdate is not null) UpdateReady?.Invoke();
+            case UpdateOutcome.Available:
+                Extras.AvailableUpdate = result.Update;
+                _settingsStore.Save();
+                break;
+            case UpdateOutcome.UpToDate when Extras.AvailableUpdate is not null:
+                Extras.AvailableUpdate = null;
+                _settingsStore.Save();
+                break;
+        }
+
+        var newer = NewerRelease;
+        UpdateNotice = newer is not null
+            ? $"Pane {newer.Version} is available."
+            : result.Message ?? (result.Outcome == UpdateOutcome.UpToDate ? "Pane is up to date." : UpdateNotice);
+
+        if (newer is not null && newer.Version != _announced)
+        {
+            _announced = newer.Version;
+            UpdateAvailable?.Invoke();
         }
         ExtrasChanged?.Invoke();
     }
 
-    /// <summary>The Restart button.</summary>
-    public void RestartForUpdate()
-    {
-        if (ReadyUpdate is not null) RestartRequested?.Invoke();
-    }
+    /// <summary>The "Get it" button: the release page opens in a new tab, where the person downloads the zip.</summary>
+    public Tab? OpenUpdatePage() =>
+        NewerRelease is { } u && Uri.TryCreate(u.Page, UriKind.Absolute, out var page) ? NewTab(page) : null;
 
     private void OnPageCommittedForExtras(Tab tab, Uri url)
     {
