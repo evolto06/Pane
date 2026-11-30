@@ -4,8 +4,14 @@ using System.Text.Json;
 
 namespace SearchWin.Updater;
 
-/// <summary>A release newer than this build: its version and the page to download it from.</summary>
-public sealed record AvailableUpdate(string Version, string Page);
+/// <summary>
+/// A release newer than this build: its version, its page, and (when the release has them) the zip for this
+/// machine's architecture and the release's SHA256SUMS.txt, which make a one-click update possible.
+/// </summary>
+public sealed record AvailableUpdate(string Version, string Page, string? Zip = null, string? Sums = null)
+{
+    public bool CanInstall => Zip is not null && Sums is not null;
+}
 
 public enum UpdateOutcome
 {
@@ -18,10 +24,9 @@ public enum UpdateOutcome
 public sealed record UpdateResult(UpdateOutcome Outcome, AvailableUpdate? Update = null, string? Message = null);
 
 /// <summary>
-/// The updater, notify-only. Once a day, one request to GitHub for the latest published release of Pane, with no
-/// cookies, no query string and nothing about this install. If it is newer than this build, the person is told and
-/// can open the release page. Nothing is downloaded or installed by the app itself: Pane ships unsigned zips, and
-/// running a file that cannot be checked against a publisher is not something the app does on its own.
+/// The update check. Once a day, one request to GitHub for the latest published release of Pane, with no cookies,
+/// no query string and nothing about this install. If it is newer than this build, the person is told. Nothing is
+/// downloaded until they press "Update and restart" (see <see cref="UpdateInstall"/>).
 /// </summary>
 public sealed class UpdateCheck
 {
@@ -76,8 +81,22 @@ public sealed class UpdateCheck
         }
     }
 
-    /// <summary>Reads a GitHub release ("tag_name" like v1.2.3, "html_url") against the running version.</summary>
-    public static UpdateResult Read(string json, Version current)
+    /// <summary>The release zip's name for this machine, as scripts/release.ps1 names it, or null on other architectures.</summary>
+    public static string? RuntimeId => System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+    {
+        System.Runtime.InteropServices.Architecture.X64 => "win-x64",
+        System.Runtime.InteropServices.Architecture.Arm64 => "win-arm64",
+        _ => null
+    };
+
+    public static string ZipName(string version, string rid) => $"Pane-{version}-{rid}.zip";
+
+    public const string SumsName = "SHA256SUMS.txt";
+
+    /// <summary>Reads a GitHub release ("tag_name" like v1.2.3, "html_url", "assets") against the running version.</summary>
+    public static UpdateResult Read(string json, Version current) => Read(json, current, RuntimeId);
+
+    public static UpdateResult Read(string json, Version current, string? rid)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -85,17 +104,35 @@ public sealed class UpdateCheck
             !root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String ||
             !root.TryGetProperty("html_url", out var html) || html.ValueKind != JsonValueKind.String ||
             ParseVersion(tag.GetString()) is not { } version ||
-            !Uri.TryCreate(html.GetString(), UriKind.Absolute, out var page) ||
-            page.Scheme != Uri.UriSchemeHttps || !string.Equals(page.Host, PageHost, StringComparison.OrdinalIgnoreCase))
+            !Uri.TryCreate(html.GetString(), UriKind.Absolute, out var page) || !IsGitHub(page))
             return new UpdateResult(UpdateOutcome.Failed, null, "Could not read the newest release.");
         if (IsTrue(root, "draft") || IsTrue(root, "prerelease"))
             return new UpdateResult(UpdateOutcome.UpToDate);
 
         var shown = Show(version);
-        return version > Normalize(current)
-            ? new UpdateResult(UpdateOutcome.Available, new AvailableUpdate(shown, page.AbsoluteUri))
-            : new UpdateResult(UpdateOutcome.UpToDate);
+        if (version <= Normalize(current)) return new UpdateResult(UpdateOutcome.UpToDate);
+        var zip = rid is null ? null : Asset(root, ZipName(shown, rid));
+        var sums = Asset(root, SumsName);
+        return new UpdateResult(UpdateOutcome.Available, new AvailableUpdate(shown, page.AbsoluteUri, zip, sums));
     }
+
+    /// <summary>The download address of the release file with exactly this name, if it is an https address on GitHub.</summary>
+    private static string? Asset(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
+        foreach (var a in assets.EnumerateArray())
+        {
+            if (a.ValueKind != JsonValueKind.Object ||
+                !a.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String || n.GetString() != name ||
+                !a.TryGetProperty("browser_download_url", out var u) || u.ValueKind != JsonValueKind.String)
+                continue;
+            return Uri.TryCreate(u.GetString(), UriKind.Absolute, out var url) && IsGitHub(url) ? url.AbsoluteUri : null;
+        }
+        return null;
+    }
+
+    public static bool IsGitHub(Uri url) =>
+        url.Scheme == Uri.UriSchemeHttps && string.Equals(url.Host, PageHost, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>"v1.2.3" or "1.2.3" (or two to four parts) to a version with every part set; anything else is null.</summary>
     public static Version? ParseVersion(string? text)

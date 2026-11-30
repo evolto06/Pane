@@ -97,7 +97,7 @@ public static class SettingsCatalog
             Detail: "Click a tab's icon for the site, whether the connection is secure, zoom, and what the site may use.",
             Keywords: "permissions camera microphone location notifications zoom secure"),
         new("extras.updater", "general", "Check for updates", "toggle",
-            Detail: "Once a day, asks GitHub for the newest Pane release, with nothing about you in the request. When there is one, Pane tells you and links to it. It never downloads or installs anything itself.",
+            Detail: "Once a day, asks GitHub for the newest Pane release, with nothing about you in the request. When there is one, Pane tells you; it downloads and installs it only when you press Update and restart.",
             Keywords: "updates version release auto update"),
         new("extras.floatVideo", "general", "Float video", "toggle",
             Detail: "Ctrl+Shift+P puts the largest playing video in a small window above other apps.", Keywords: "picture in picture pip"),

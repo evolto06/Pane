@@ -6,8 +6,8 @@ using SearchWin.Updater;
 namespace SearchWin.Shell;
 
 /// <summary>
-/// The updater (on by default), notify-only: one check a day, "Pane X is available", and a button that opens the
-/// release page in a tab. Nothing is downloaded, installed or restarted by the app.
+/// The updater (on by default): one check a day, "Pane X is available", and "Update and restart", which only the
+/// person presses. Nothing is downloaded before that, and Pane never restarts on its own.
 /// </summary>
 public sealed partial class Browser
 {
@@ -72,9 +72,57 @@ public sealed partial class Browser
         ExtrasChanged?.Invoke();
     }
 
-    /// <summary>The "Get it" button: the release page opens in a new tab, where the person downloads the zip.</summary>
+    /// <summary>The release page in a new tab: release notes, or the zip by hand when Pane cannot update itself.</summary>
     public Tab? OpenUpdatePage() =>
         NewerRelease is { } u && Uri.TryCreate(u.Page, UriKind.Absolute, out var page) ? NewTab(page) : null;
+
+    private UpdateInstall? _installer;
+
+    public Func<System.Diagnostics.ProcessStartInfo, bool>? UpdateProcessStarter { get; set; }
+
+    public UpdateInstall Installer => _installer ??= new UpdateInstall(_storeRoot, UpdateHandler, UpdateProcessStarter);
+
+    /// <summary>The folder Pane runs from: the one an update is copied into.</summary>
+    public string AppFolder { get; set; } = AppContext.BaseDirectory;
+
+    public int AppProcessId { get; set; } = Environment.ProcessId;
+
+    /// <summary>Why "Update and restart" is not offered for the newer release, or null when it is.</summary>
+    public string? UpdateBlocker => NewerRelease switch
+    {
+        null => "Pane is up to date.",
+        { CanInstall: false } => "This release has no download for this PC.",
+        _ => UpdateInstall.Blocker(AppFolder)
+    };
+
+    public bool Updating { get; private set; }
+
+    /// <summary>Raised once the helper is running: the window closes so it can copy the new files and start Pane.</summary>
+    public event Action? QuitForUpdate;
+
+    /// <summary>
+    /// "Update and restart": downloads and checks the release, then hands over to the helper and asks the window to
+    /// close. Returns null when Pane is about to close, or why it could not update (Pane stays open as it was).
+    /// </summary>
+    public async Task<string?> UpdateNowAsync(IProgress<double>? progress = null)
+    {
+        if (Updating) return "An update is already being downloaded.";
+        if (NewerRelease is not { } update) return "Pane is up to date.";
+        if (UpdateBlocker is { } blocked) return blocked;
+        Updating = true;
+        try
+        {
+            var result = await Installer.DownloadAsync(update, progress);
+            if (result.Staged is not { } staged) return result.Error ?? "The update could not be downloaded.";
+            if (!Installer.Apply(staged, AppFolder, AppProcessId)) return "The update could not be started.";
+            QuitForUpdate?.Invoke();
+            return null;
+        }
+        finally
+        {
+            Updating = false;
+        }
+    }
 
     private void OnPageCommittedForExtras(Tab tab, Uri url)
     {

@@ -29,6 +29,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\Scripts\**\*" />
     <EmbeddedResource Include="Assets\Pages\**\*" />
+    <EmbeddedResource Include="Updater\apply-update.ps1" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

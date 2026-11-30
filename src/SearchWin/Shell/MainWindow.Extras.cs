@@ -41,6 +41,7 @@ public sealed partial class MainWindow
         _browser.CaptureRequested += mode => DispatcherQueue.TryEnqueue(() => _ = RunCaptureAsync(mode));
         _browser.PasswordUiChanged += () => DispatcherQueue.TryEnqueue(RefreshPasswordUi);
         _browser.UpdateAvailable += () => DispatcherQueue.TryEnqueue(ShowUpdateToast);
+        _browser.QuitForUpdate += () => DispatcherQueue.TryEnqueue(Close);
         _browser.PermissionPrompt = AskPermissionAsync;
         _browser.FolderPicker = PickFolderAsync;
         _browser.CsvPicker = PickCsvAsync;
@@ -504,21 +505,49 @@ public sealed partial class MainWindow
 
     private void ShowUpdateToast()
     {
-        if (_browser.NewerRelease is not { } update) return;
-        _updateToast ??= NewCard(300, HorizontalAlignment.Right, VerticalAlignment.Bottom);
+        if (_browser.NewerRelease is not { } update || _browser.Updating) return;
+        _updateToast ??= NewCard(320, HorizontalAlignment.Right, VerticalAlignment.Bottom);
+        var card = _updateToast;
         var stack = new StackPanel { Spacing = 8, Padding = new Thickness(14) };
+        var current = UpdateCheck.Show(UpdateCheck.Normalize(_browser.CurrentVersion));
+        var blocker = _browser.UpdateBlocker;
         stack.Children.Add(Label($"Pane {update.Version} is available", "PaletteInkBrush", 14, bold: true));
-        stack.Children.Add(Label($"You have {UpdateCheck.Show(UpdateCheck.Normalize(_browser.CurrentVersion))}. Download the new zip from the release page and unzip it over this one."));
+        var status = Label(blocker is null
+            ? $"You have {current}. Pane closes, updates and opens again with your tabs."
+            : $"You have {current}. {blocker} Download the zip from the release page and unzip it over this one.");
+        stack.Children.Add(status);
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(TextButton("Open release page", () =>
+        void Hide() => card.Visibility = Visibility.Collapsed;
+        Button? updateButton = null;
+        if (blocker is null)
         {
-            _updateToast.Visibility = Visibility.Collapsed;
+            updateButton = TextButton("Update and restart", async () =>
+            {
+                foreach (var b in buttons.Children.OfType<Button>()) b.IsEnabled = false;
+                status.Text = "Downloading…";
+                var progress = new Progress<double>(f => status.Text = $"Downloading… {f:P0}");
+                var error = await _browser.UpdateNowAsync(progress);
+                if (error is null)
+                {
+                    status.Text = "Restarting…";
+                    return;
+                }
+                status.Text = error + " You can download it from the release page instead.";
+                foreach (var b in buttons.Children.OfType<Button>()) b.IsEnabled = true;
+                if (updateButton is not null) updateButton.Visibility = Visibility.Collapsed;
+            });
+            buttons.Children.Add(updateButton);
+        }
+        buttons.Children.Add(TextButton(blocker is null ? "What's new" : "Open release page", () =>
+        {
+            Hide();
             _browser.OpenUpdatePage();
-        }));
-        buttons.Children.Add(TextButton("Later", () => _updateToast.Visibility = Visibility.Collapsed, quiet: true));
+        }, quiet: blocker is null));
+        buttons.Children.Add(TextButton("Later", Hide, quiet: true));
         stack.Children.Add(buttons);
-        _updateToast.Child = stack;
-        _updateToast.Visibility = Visibility.Visible;
+        card.Child = stack;
+        card.Visibility = Visibility.Visible;
     }
 
     // ---- pickers ----
