@@ -587,6 +587,56 @@ public sealed class Phase1CoreTests
         Assert.Contains("__NONCE__", script);
     }
 
+    [Fact]
+    public void P1_10_DoubleClickTabAndCopyTabAddressCopyUrlWithoutWakingLazyTabs()
+    {
+        using var store = new TempStoreFolder();
+        new SessionStore(store.Path).Write(new SessionShape
+        {
+            Tabs =
+            [
+                new SessionEntry { Url = "https://front.example.com/a", Title = "Front" },
+                new SessionEntry { Url = "https://lazy.example.com/b?x=1", Title = "Lazy" }
+            ],
+            Active = 0
+        });
+
+        var factory = new MockTabHostFactory();
+        using var browser = new Browser(factory, store.Path);
+        var copied = new List<string>();
+        browser.CopyTextRequested += copied.Add;
+        browser.RestoreSession();
+
+        var front = browser.Tabs[0];
+        var lazy = browser.Tabs[1];
+        Assert.False(lazy.IsAwake);
+
+        // Double-clicking a normal tab copies its formatted URL (including lazy/inactive tabs without waking them).
+        browser.DoubleClickTab(front);
+        browser.DoubleClickTab(lazy);
+        Assert.Equal(["https://front.example.com/a", "https://lazy.example.com/b?x=1"], copied);
+        Assert.False(lazy.IsAwake);
+
+        // Blank tab copies nothing.
+        var blank = browser.NewTab();
+        Assert.False(browser.CopyTabAddress(blank));
+        Assert.Equal(2, copied.Count);
+
+        // Pinned tab: double-click returns home if navigated away, or copies URL if already at home.
+        var pinHome = new Uri("https://pin.example.com/home");
+        var pin = browser.NewTab(pinHome);
+        browser.PinTab(pin);
+        browser.NavigateTab(pin, new Uri("https://pin.example.com/away"));
+
+        browser.DoubleClickTab(pin);
+        Assert.Equal(pinHome, pin.Url);
+        Assert.Equal(2, copied.Count);
+
+        browser.DoubleClickTab(pin);
+        Assert.Equal(3, copied.Count);
+        Assert.Equal("https://pin.example.com/home", copied[^1]);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
