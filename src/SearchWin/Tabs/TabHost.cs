@@ -190,6 +190,9 @@ public sealed class WebView2TabHost : ITabHost, IDocumentScriptSink
             _core.Settings.AreDefaultContextMenusEnabled = true;
             _core.Settings.AreDevToolsEnabled = true;
             _core.Settings.IsStatusBarEnabled = false;
+            // The app has its own save-and-fill flow (Passwords); Chromium's must not compete with it
+            // or keep credentials anywhere but Credential Manager.
+            _core.Settings.IsPasswordAutosaveEnabled = false;
 
             _core.NavigationStarting += OnNavigationStarting;
             _core.SourceChanged += OnSourceChanged;

@@ -302,6 +302,7 @@ public sealed partial class MainWindow : Window
             case nameof(Browser.ActiveTab):
             case nameof(Browser.ActiveTabId):
                 UpdateActiveWebViewState();
+                RefreshPasswordUi();
                 RefreshTabs();
                 break;
             case nameof(Browser.IsSidebar):

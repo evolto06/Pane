@@ -133,6 +133,7 @@ public sealed partial class Browser
             tab.DetachHost();
         }
         CloseTransientPanels();
+        ClearPasswords();
 
         ActiveTab = null;
         ActiveTabId = null;

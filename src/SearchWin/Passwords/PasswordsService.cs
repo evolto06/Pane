@@ -23,9 +23,13 @@ public sealed class PasswordsService
     public IReadOnlyList<SavedAccount> OffersFor(Uri? top, Uri? frame = null) =>
         _store.List().Where(a => FillPolicy.MayOffer(a.Site, top, frame)).ToList();
 
-    public bool Save(Uri page, string username, string password)
+    public bool Save(Uri page, string username, string password) =>
+        FillPolicy.SiteOf(page) is { } site && Save(site, username, password);
+
+    /// <summary>Keep a login for the site it was entered on, not for whatever page the tab shows later.</summary>
+    public bool Save(string site, string username, string password)
     {
-        if (FillPolicy.SiteOf(page) is not { } site || password.Length == 0) return false;
+        if (site.Length == 0 || password.Length == 0) return false;
         _store.Put(site, username, password);
         return true;
     }
