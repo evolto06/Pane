@@ -152,6 +152,7 @@ public sealed partial class MainWindow
         var pkg = new DataPackage();
         pkg.SetText(text);
         Clipboard.SetContent(pkg);
+        try { Clipboard.Flush(); } catch { }
     }
 
     // ---- the puzzle button ----

@@ -37,6 +37,27 @@ public sealed partial class MainWindow : Window
     private bool _sleepTicking;
     private int _lastFocusRequest = -1;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _boundsTimer;
+    private Guid? _lastTabClickId;
+    private long _lastTabClickTick;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    private bool IsTabDoubleClick(Tab tab)
+    {
+        var now = Environment.TickCount64;
+        var limit = GetDoubleClickTime();
+        var threshold = limit > 0 ? limit : 500u;
+        if (_lastTabClickId == tab.Id && now - _lastTabClickTick <= threshold)
+        {
+            _lastTabClickId = null;
+            _lastTabClickTick = 0;
+            return true;
+        }
+        _lastTabClickId = tab.Id;
+        _lastTabClickTick = now;
+        return false;
+    }
 
     public MainWindow(string? initialUrl = null)
     {
@@ -107,12 +128,7 @@ public sealed partial class MainWindow : Window
         _browser.Tabs.CollectionChanged += OnTabsCollectionChanged;
         _browser.PropertyChanged += OnBrowserPropertyChanged;
         _browser.Offers.CollectionChanged += (_, _) => RefreshSuggestions();
-        _browser.CopyTextRequested += text =>
-        {
-            var pkg = new DataPackage();
-            pkg.SetText(text);
-            Clipboard.SetContent(pkg);
-        };
+        _browser.CopyTextRequested += CopyToClipboard;
         _browser.PasteTextRequested += () =>
         {
             var view = Clipboard.GetContent();
@@ -508,15 +524,24 @@ public sealed partial class MainWindow : Window
 
         border.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(border).Properties.IsMiddleButtonPressed)
+            var props = e.GetCurrentPoint(border).Properties;
+            if (props.IsMiddleButtonPressed)
             {
                 _browser.CloseTab(pin);
                 e.Handled = true;
                 return;
             }
-            _browser.Select(pin);
+            if (props.IsLeftButtonPressed)
+            {
+                if (IsTabDoubleClick(pin))
+                {
+                    _browser.DoubleClickTab(pin);
+                    e.Handled = true;
+                    return;
+                }
+                _browser.Select(pin);
+            }
         };
-        border.DoubleTapped += (_, _) => _browser.GoHome(pin);
         border.ContextFlyout = BuildTabMenu(pin);
         AttachReorder(border, pin);
         return border;
@@ -614,17 +639,23 @@ public sealed partial class MainWindow : Window
         };
         grid.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(grid).Properties.IsMiddleButtonPressed)
+            var props = e.GetCurrentPoint(grid).Properties;
+            if (props.IsMiddleButtonPressed)
             {
                 _browser.CloseTab(tab);
                 e.Handled = true;
             }
             else if (_browser.GroupsEnabled && !tab.IsPinned && !tab.IsPrivate && KeyInput.IsDown(VirtualKey.Control)
-                     && e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed)
+                     && props.IsLeftButtonPressed)
             {
                 // Ctrl+click picks tabs to make into a group together.
                 if (!_picked.Remove(tab.Id)) _picked.Add(tab.Id);
                 RefreshTabs();
+                e.Handled = true;
+            }
+            else if (props.IsLeftButtonPressed && IsTabDoubleClick(tab))
+            {
+                _browser.DoubleClickTab(tab);
                 e.Handled = true;
             }
         };
@@ -667,15 +698,24 @@ public sealed partial class MainWindow : Window
         };
         border.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(border).Properties.IsMiddleButtonPressed)
+            var props = e.GetCurrentPoint(border).Properties;
+            if (props.IsMiddleButtonPressed)
             {
                 _browser.CloseTab(tab);
                 e.Handled = true;
                 return;
             }
-            _browser.Select(tab);
+            if (props.IsLeftButtonPressed)
+            {
+                if (IsTabDoubleClick(tab))
+                {
+                    _browser.DoubleClickTab(tab);
+                    e.Handled = true;
+                    return;
+                }
+                _browser.Select(tab);
+            }
         };
-        border.DoubleTapped += (_, _) => { if (tab.IsPinned) _browser.GoHome(tab); };
         border.ContextFlyout = BuildTabMenu(tab);
         AttachReorder(border, tab);
         return border;
@@ -767,6 +807,14 @@ public sealed partial class MainWindow : Window
             menu.Items.Add(homeItem);
         }
 
+        var copyItem = new MenuFlyoutItem
+        {
+            Text = "Copy Address",
+            IsEnabled = (tab.Url ?? tab.PendingUrl) is not null
+        };
+        copyItem.Click += (_, _) => _browser.CopyTabAddress(tab);
+        menu.Items.Add(copyItem);
+
         var dupItem = new MenuFlyoutItem { Text = "Duplicate Tab" };
         dupItem.Click += (_, _) =>
         {
@@ -807,6 +855,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The page would swallow a drop, so a cover goes over it for as long as a tab is being dragged.</summary>
     private void BeginTabDrag()
     {
+        _lastTabClickId = null;
         if (_browser.SplitViewEnabled) PageStageOverlay.Visibility = Visibility.Visible;
     }
 

@@ -932,11 +932,24 @@ public sealed partial class Browser : ObservableObject, IDisposable
         NewTab(url, foreground: true, insertAt: idx);
     }
 
-    public void CopyAddressRequested()
+    public void CopyAddressRequested() => CopyTabAddress(ActiveTab);
+
+    public bool CopyTabAddress(Tab? tab)
     {
-        var url = ActiveTab?.Url ?? ActiveTab?.PendingUrl;
-        if (url is not null)
-            CopyTextRequested?.Invoke(Address.Format(url));
+        var url = tab?.Url ?? tab?.PendingUrl;
+        if (url is null) return false;
+        CopyTextRequested?.Invoke(Address.Format(url));
+        return true;
+    }
+
+    public void DoubleClickTab(Tab tab)
+    {
+        if (tab.IsPinned && tab.Home is not null && !Tab.SamePage(tab.Home, tab.Url ?? tab.PendingUrl))
+        {
+            GoHome(tab);
+            return;
+        }
+        CopyTabAddress(tab);
     }
 
     public void PasteAndGoRequested()
